@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DST Giant Crop Calculator — Don't Starve Together</title>
+
+  <!-- Google Fonts: Almendra + Grenze Gotisch + Source Sans 3 + JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Almendra:wght@400;700&family=Grenze+Gotisch:wght@700&family=JetBrains+Mono:wght@400;500;700&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap"
+  />
+
+  <!-- Modular Theme Stylesheets -->
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/components.css" />
+  <link rel="stylesheet" href="css/plot.css" />
+</head>
+<body>
+  <a class="skip-link" href="#plots-section">Skip to tile designs</a>
+  <div id="sr-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <header id="app-header" class="app-header">
+    <div class="container header-inner">
+      <div class="brand-group">
+        <img
+          class="brand-emblem"
+          src="assets/wiki/Garden_Hoe.png"
+          alt=""
+          width="44"
+          height="44"
+          decoding="async"
+          data-fallback-mono="GH"
+          data-fallback-color="#6E583D"
+          onerror="window.DSTFarm && window.DSTFarm.GridRenderer && window.DSTFarm.GridRenderer.handleImgError(this)"
+        />
+        <div class="brand-text">
+          <h1 class="brand-title">Giant Crop Calculator</h1>
+        </div>
+      </div>
+      <button type="button" id="btn-open-guide" class="btn-ghost btn-guide" aria-haspopup="dialog" aria-controls="rules-modal">
+        <i data-lucide="book-open" aria-hidden="true"></i>
+        <span>Giant Rules</span>
+      </button>
+    </div>
+  </header>
+
+  <main id="app-main" class="app-main container">
+    <!-- 1. Crop & Preferred Season Pickers (Plant Mode Only) -->
+    <section id="selection-panel" class="panel selection-panel" aria-label="Crop and season selection">
+      <div id="selection-flow" class="selector-flow">
+        <div id="primary-selector" class="selector-step">
+          <div class="step-header">
+            <h2 id="primary-step-label" class="step-title">1. Choose Focus Crop</h2>
+          </div>
+          <div id="primary-step-grid" class="picker-grid"></div>
+        </div>
+
+        <div id="secondary-selector" class="selector-step">
+          <div class="step-header">
+            <h2 id="secondary-step-label" class="step-title">2. Choose Preferred Season</h2>
+          </div>
+          <div id="secondary-step-grid" class="picker-grid"></div>
+        </div>
+      </div>
+
+      <!-- Active Focus Crop Info Strip -->
+      <div id="focus-summary-bar" class="focus-summary-bar" aria-live="polite"></div>
+    </section>
+
+    <!-- 2. Ranking & Density Controls Toolbar -->
+    <section id="controls-toolbar" class="panel controls-toolbar" aria-label="Calculation filters and preferences">
+      <div class="control-group">
+        <span class="control-label"><i data-lucide="trophy" aria-hidden="true"></i> Prioritize</span>
+        <div id="rank-controls" class="pill-group" role="group" aria-label="Best design ranking criteria">
+          <button
+            type="button"
+            id="rank-focus-giants"
+            class="pill-btn is-active"
+            data-rank="focus_giants"
+            aria-pressed="true"
+            title="Prioritize the most giants of the focus crop"
+          >Focus Crop</button>
+          <button
+            type="button"
+            id="rank-total-giants"
+            class="pill-btn"
+            data-rank="total_giants"
+            aria-pressed="false"
+            title="Prioritize the most total giants in the tiles"
+          >Total Giants</button>
+          <button
+            type="button"
+            id="rank-per-tile"
+            class="pill-btn"
+            data-rank="per_tile"
+            aria-pressed="false"
+            title="Prioritize the highest giant yield per tile"
+          >Yield / Tile</button>
+          <button
+            type="button"
+            id="rank-minimum"
+            class="pill-btn"
+            data-rank="minimum"
+            aria-pressed="false"
+            title="Smallest design that reaches 1 giant of the focus crop (or the amount typed below)"
+          >Smallest Design</button>
+        </div>
+
+        <div class="focus-options" id="focus-options">
+          <label class="seed-input-wrap" for="seed-count" title="How many seeds of the focus crop you own. Designs needing more are hidden.">
+            <span id="seed-count-label">Seeds you have</span>
+            <input
+              type="number"
+              id="seed-count"
+              class="seed-input num-tabular"
+              min="1"
+              max="999"
+              step="1"
+              inputmode="numeric"
+              placeholder="any"
+            />
+          </label>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <span class="control-label"><i data-lucide="sprout" aria-hidden="true"></i> Companions</span>
+        <div id="companion-mode-controls" class="pill-group" role="group" aria-label="Companion crop form">
+          <button
+            type="button"
+            class="pill-btn"
+            data-companion-mode="giant"
+            aria-pressed="false"
+            title="Companions also grow into giant crops"
+          >Giant</button>
+          <button
+            type="button"
+            class="pill-btn is-active"
+            data-companion-mode="both"
+            aria-pressed="true"
+            title="Companions may be giant or regular. Still prioritizes giants, but unlocks extra combinations to reach more focus giants"
+          >Both</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <span class="control-label"><i data-lucide="grid-3x3" aria-hidden="true"></i> Density</span>
+        <div id="density-controls" class="pill-group" role="group" aria-label="Mounds per tile density">
+          <button
+            type="button"
+            id="density-all"
+            class="pill-btn is-active"
+            data-density="all"
+            aria-pressed="true"
+            title="Include layouts with up to 10 mounds per tile"
+          >All (≤10/tile)</button>
+          <button
+            type="button"
+            id="density-classic"
+            class="pill-btn"
+            data-density="classic_3x3"
+            aria-pressed="false"
+            title="Restrict to the classic 3×3 grid (up to 9 mounds/tile)"
+          >Classic 3×3 (≤9)</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Active Companion Preview Banner (visible only when previewing a specific combo) -->
+    <div id="preview-banner" class="preview-banner is-hidden" role="status">
+      <div class="preview-banner-info">
+        <i data-lucide="sparkles" aria-hidden="true"></i>
+        <span id="preview-banner-text">Previewing selected combination</span>
+      </div>
+      <div class="preview-banner-actions">
+        <button
+          type="button"
+          id="btn-preview-unlock-10mound"
+          class="btn-unlock is-hidden"
+          data-action="unlock"
+          data-unlock="enable_10mound"
+        >
+          <i data-lucide="sparkles" aria-hidden="true"></i>
+          <span>Unlock 10 mounds/tile</span>
+        </button>
+        <button type="button" id="btn-reset-auto-best" class="btn-brass">
+          <i data-lucide="rotate-ccw" aria-hidden="true"></i>
+          <span>Best Auto Combo per Tile</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 4. Simultaneous 3-Plot Comparison Stage (1×1, 1×2, 2×2) -->
+    <section id="plots-section" class="plots-section" aria-labelledby="plots-section-title">
+      <div class="section-heading">
+        <div>
+          <h2 id="plots-section-title" class="section-title">Tile Comparison</h2>
+          <p id="plots-section-subtitle" class="section-subtitle">
+            The best design is highlighted in green; other compatible tiles are shown as suggestions. Compares 1×1, 1×2 and 2×2.
+          </p>
+        </div>
+      </div>
+
+      <div id="plots-grid" class="plots-grid">
+        <article id="plot-card-1x1" class="plot-card" data-plot="1x1" aria-label="1 by 1 tile design"></article>
+        <article id="plot-card-1x2" class="plot-card" data-plot="1x2" aria-label="1 by 2 tile design"></article>
+        <article id="plot-card-2x2" class="plot-card" data-plot="2x2" aria-label="2 by 2 tile design"></article>
+      </div>
+    </section>
+
+    <!-- 5. Companion Possibilities Section -->
+    <section id="companions-section" class="panel companions-section" aria-labelledby="companions-title">
+      <div class="companions-header">
+        <div class="companions-heading-text">
+          <h2 id="companions-title" class="section-title">Companion Crop Options</h2>
+          <p class="section-subtitle">
+            Click any combination to preview it across 1×1, 1×2, and 2×2 tiles.
+          </p>
+        </div>
+        <span id="companions-count" class="count-badge num-tabular">0 combinations</span>
+      </div>
+
+      <div id="companions-filters" class="companions-filters"></div>
+      <div id="companions-hidden-notice" class="companions-hidden-notice is-hidden"></div>
+      <div id="companions-list" class="companions-list"></div>
+    </section>
+  </main>
+
+  <!-- Giant Rules Modal -->
+  <div id="rules-modal" class="rules-modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="rules-modal-title" hidden>
+    <div class="rules-modal-dialog" role="document">
+      <div class="rules-modal-header">
+        <h2 id="rules-modal-title" class="rules-modal-title">
+          <i data-lucide="book-open" aria-hidden="true"></i>
+          <span>Giant Rules</span>
+        </h2>
+        <button type="button" id="btn-close-guide" class="rules-modal-close" aria-label="Close modal">
+          <i data-lucide="x" aria-hidden="true"></i>
+        </button>
+      </div>
+
+      <div class="rules-modal-body">
+        <div class="rules-modal-grid">
+          <!-- Card 1: Stress Factors -->
+          <article class="guide-card">
+            <h3>Stress Factors (0–1 = Giant)</h3>
+            <p>
+              Stress is checked at the <strong>4 growth stages</strong> (Sprout, Small, Medium, Grown).
+              Keep total stress at <strong>0 or 1</strong> to get a <strong>Giant Crop</strong>.
+            </p>
+            <ul class="guide-list is-numbered">
+              <li><strong>1. Nutrients:</strong> Soil must cover what each crop eats every stage.</li>
+              <li><strong>2. Moisture:</strong> Keep soil wet for at least 10% of each stage.</li>
+              <li><strong>3. Killjoys:</strong> Weeds, debris, or rotting plants within <strong>1.5 tiles</strong> add stress.</li>
+              <li><strong>4. Season:</strong> Growing off-season adds stress every stage and cuts speed in half.</li>
+              <li><strong>5. Family:</strong> Needs at least <strong>4 of the same crop</strong> within <strong>1 tile</strong>.</li>
+              <li><strong>6. Overcrowding:</strong> More than <strong>10 plants</strong> in one tile adds stress.</li>
+              <li><strong>7. Attention:</strong> Talk to crops once per stage (or use a Friendly Fruit Fly, Wormwood bloom, or music).</li>
+            </ul>
+          </article>
+
+          <!-- Card 2: Fertilizer Conversion Table -->
+          <article class="guide-card">
+            <h3>Fertilizer Conversion Table</h3>
+            <p>
+              Reference values for each nutrient item in Don't Starve Together:
+            </p>
+            <div class="fert-table-wrap">
+              <table class="fert-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Fertilizer</th>
+                    <th scope="col">Nutrient / Use</th>
+                    <th scope="col">Capacity</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <img
+                        class="fert-icon"
+                        src="assets/wiki/Manure.png"
+                        alt=""
+                        width="22"
+                        height="22"
+                        loading="lazy"
+                        decoding="async"
+                        data-fallback-mono="MA"
+                        data-fallback-color="#8C4E35"
+                        onerror="window.DSTFarm && window.DSTFarm.GridRenderer && window.DSTFarm.GridRenderer.handleImgError(this)"
+                      />
+                      <span>Manure</span>
+                    </td>
+                    <td class="num-tabular is-m"><strong>+8 Manure</strong></td>
+                    <td>1 use / item</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <img
+                        class="fert-icon"
+                        src="assets/wiki/Guano.png"
+                        alt=""
+                        width="22"
+                        height="22"
+                        loading="lazy"
+                        decoding="async"
+                        data-fallback-mono="GU"
+                        data-fallback-color="#6B5C54"
+                        onerror="window.DSTFarm && window.DSTFarm.GridRenderer && window.DSTFarm.GridRenderer.handleImgError(this)"
+                      />
+                      <span>Guano</span>
+                    </td>
+                    <td class="num-tabular is-m"><strong>+16 Manure</strong></td>
+                    <td>1 use / item</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <img
+                        class="fert-icon"
+                        src="assets/wiki/Bucket-o-poop.png"
+                        alt=""
+                        width="22"
+                        height="22"
+                        loading="lazy"
+                        decoding="async"
+                        data-fallback-mono="BP"
+                        data-fallback-color="#7B432C"
+                        onerror="window.DSTFarm && window.DSTFarm.GridRenderer && window.DSTFarm.GridRenderer.handleImgError(this)"
+                      />
+                      <span>Bucket-o-poop</span>
+                    </td>
+                    <td class="num-tabular is-m"><strong>+16 Manure</strong></td>
+                    <td>10 uses (160)</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <img
+                        class="fert-icon"
+                        src="assets/wiki/Rot.png"
+                        alt=""
+                        width="22"
+                        height="22"
+                        loading="lazy"
+                        decoding="async"
+                        data-fallback-mono="RO"
+                        data-fallback-color="#9A6B32"
+                        onerror="window.DSTFarm && window.DSTFarm.GridRenderer && window.DSTFarm.GridRenderer.handleImgError(this)"
+                      />
+                      <span>Rot</span>
+                    </td>
+                    <td class="num-tabular is-c"><strong>+8 Compost</strong></td>
+                    <td>1 use / item</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <img
+                        class="fert-icon"
+                        src="assets/wiki/Compost.png"
+                        alt=""
+                        width="22"
+                        height="22"
+                        loading="lazy"
+                        decoding="async"
+                        data-fallback-mono="CO"
+                        data-fallback-color="#B07634"
+                        onerror="window.DSTFarm && window.DSTFarm.GridRenderer && window.DSTFarm.GridRenderer.handleImgError(this)"
+                      />
+                      <span>Compost</span>
+                    </td>
+                    <td class="num-tabular is-c"><strong>+24 Compost</strong></td>
+                    <td>1 use / item</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <img
+                        class="fert-icon"
+                        src="assets/wiki/Super_Growth_Formula.png"
+                        alt=""
+                        width="22"
+                        height="22"
+                        loading="lazy"
+                        decoding="async"
+                        data-fallback-mono="GF"
+                        data-fallback-color="#2E8B63"
+                        onerror="window.DSTFarm && window.DSTFarm.GridRenderer && window.DSTFarm.GridRenderer.handleImgError(this)"
+                      />
+                      <span>Super Growth Formula</span>
+                    </td>
+                    <td class="num-tabular is-g"><strong>+32 Growth</strong></td>
+                    <td>5 uses (20%/use = 160)</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <!-- Card 3: Notes -->
+          <article class="guide-card guide-card-full">
+            <h3>Notes</h3>
+            <ul class="guide-list">
+              <li>
+                <strong>How nutrients are calculated (exceptions):</strong>
+                Each farm tile holds <strong>3 separate nutrients</strong> (Growth Formula, Compost, and Manure), starting at 20–40 each (max 100).
+                Nutrients and the 10-plant limit are calculated <strong>strictly inside each individual tile</strong> — they never share or spill across tile borders.
+                However, the <strong>family radius (1 tile)</strong> and the <strong>killjoy radius (1.5 tiles)</strong> <em>do</em> cross tile borders, which lets crops in adjacent tiles count as the same family.
+              </li>
+              <li>
+                <strong>Hammering Giant Crops:</strong>
+                To harvest a giant crop, smash it with a <strong>Hammer</strong>. Each giant crop always drops <strong>2–3 crops</strong> and <strong>2–3 seeds</strong> (averaging <strong>2.75 crops + 2.25 seeds</strong> per giant).
+                Unpicked giants rot after <strong>6 days</strong> (or <strong>9 days</strong> if near Wormwood).
+              </li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Optional External UI Chrome Libraries (safe offline via window.* guards) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/lucide@1.96.0/dist/umd/lucide.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.11.8/dist/umd/popper.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/tippy.js@6.3.7/dist/tippy-bundle.umd.min.js"></script>
+
+  <!-- Application Pipeline (Strict Dependency Order) -->
+  <script defer src="js/data/crops.js"></script>
+  <script defer src="js/data/layouts.js"></script>
+  <script defer src="js/data/pairings.js"></script>
+  <script defer src="js/engine/calculator.js"></script>
+  <script defer src="js/ui/gridRenderer.js"></script>
+  <script defer src="js/ui/app.js"></script>
+</body>
+</html>

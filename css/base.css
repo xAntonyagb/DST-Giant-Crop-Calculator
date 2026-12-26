@@ -1,0 +1,257 @@
+/* ==========================================================================
+   DST Farming Calculator — Base Reset, Typography, Accessibility & Motion
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+  color-scheme: dark;
+  scroll-behavior: smooth;
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-family: var(--font-ui);
+  font-size: 0.95rem;
+  line-height: 1.5;
+  color: var(--text-cream);
+  background-color: var(--bg-canvas);
+  /* Campfire radial glow + subtle woodcut parchment grain + edge vignette */
+  background-image:
+    radial-gradient(ellipse 85% 42% at 50% -4%, rgba(217, 134, 52, 0.13), transparent 64%),
+    radial-gradient(circle at 50% 45%, transparent 52%, rgba(7, 5, 4, 0.62) 100%),
+    repeating-linear-gradient(
+      90deg,
+      rgba(242, 231, 211, 0.013) 0px,
+      rgba(242, 231, 211, 0.013) 1px,
+      transparent 1px,
+      transparent 7px
+    );
+  background-attachment: fixed;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ---- Headings & Semantic Typography ---- */
+h1, h2, h3, h4 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-cream);
+  letter-spacing: 0.015em;
+}
+
+p {
+  margin: 0;
+}
+
+ul, ol {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+a {
+  color: var(--accent-brass-bright);
+  text-decoration-color: rgba(229, 185, 117, 0.45);
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  color: var(--accent-gold);
+  text-decoration-color: var(--accent-gold);
+}
+
+/* ---- Container & Structural Utilities ---- */
+.container {
+  width: 100%;
+  max-width: var(--container-max);
+  margin-inline: auto;
+  padding-inline: var(--container-pad);
+}
+
+.is-hidden {
+  display: none !important;
+}
+
+.num-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+/* ---- Skip Navigation Link ---- */
+.skip-link {
+  position: fixed;
+  top: -120px;
+  left: 1rem;
+  z-index: 1000;
+  padding: 0.65rem 1.1rem;
+  background: var(--bg-panel-elevated);
+  color: var(--accent-gold);
+  border: 2px solid var(--accent-gold);
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.8);
+  transition: top var(--dur-fast) var(--ease-out);
+}
+
+.skip-link:focus {
+  top: 0.85rem;
+  outline: none;
+}
+
+/* ---- High-Contrast Keyboard Focus-Visible Ring ---- */
+:focus-visible {
+  outline: 2.5px solid var(--accent-gold);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+button:focus:not(:focus-visible),
+summary:focus:not(:focus-visible),
+[tabindex]:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* ---- Lucide Inline SVG Chrome Styling ---- */
+svg.lucide {
+  width: 1.05em;
+  height: 1.05em;
+  flex-shrink: 0;
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: -0.14em;
+  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.65));
+}
+
+/* Prevent empty unhydrated <i> placeholders from shifting spacing offline */
+i[data-lucide]:empty {
+  display: none;
+}
+
+/* ---- Graceful Offline Inline-SVG Fallback Medallion Styling ---- */
+.is-fallback-img {
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1.5px var(--ink-black),
+    0 2px 6px rgba(0, 0, 0, 0.6);
+  object-fit: contain;
+}
+
+/* ---- Custom Dark Parchment Scrollbars ---- */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-canvas-deep);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-brass-dim);
+  border: 2px solid var(--bg-canvas-deep);
+  border-radius: var(--radius-pill);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-brass);
+}
+
+* {
+  scrollbar-color: var(--border-brass-dim) var(--bg-canvas-deep);
+  scrollbar-width: thin;
+}
+
+/* ---- Subtle Atmospheric Animations ---- */
+@keyframes dst-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dst-winner-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px var(--ink-black),
+      0 0 26px var(--winner-emerald-glow),
+      0 12px 30px rgba(0, 0, 0, 0.56),
+      inset 0 1px 0 rgba(74, 222, 128, 0.25);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px var(--ink-black),
+      0 0 34px rgba(34, 197, 94, 0.40),
+      0 12px 32px rgba(0, 0, 0, 0.58),
+      inset 0 1px 0 rgba(74, 222, 128, 0.34);
+  }
+}
+
+/* ---- Reduced Motion Respect ---- */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,137 @@
+/* ==========================================================================
+   DST Farming Calculator — Design Tokens (Edwardian Ink & Aged Parchment)
+   Inspired by Don't Starve Together: Reap What You Sow
+   ========================================================================== */
+
+:root {
+  /* ---- Typography Stacks (Google Fonts + Offline System Fallbacks) ---- */
+  --font-hero: 'Grenze Gotisch', 'Almendra', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  --font-display: 'Almendra', 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif;
+  --font-ui: 'Source Sans 3', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', 'SFMono-Regular', ui-monospace, monospace;
+
+  /* ---- Core Canvas & Dark Wood / Parchment-Ink Surfaces ---- */
+  --bg-canvas: #171310;
+  --bg-canvas-deep: #110E0B;
+  --bg-canvas-warm: #1D1814;
+  --bg-panel: #241E19;
+  --bg-panel-elevated: #2C241E;
+  --bg-panel-inset: #1A1511;
+  --bg-surface-hover: #332922;
+  --bg-surface-active: #3B2F25;
+  --bg-parchment-tint: rgba(242, 231, 211, 0.045);
+
+  /* ---- Ink & Brass Borders ---- */
+  --ink-black: #0B0907;
+  --ink-shadow: rgba(6, 4, 3, 0.78);
+  --border-brass: #6E583D;
+  --border-brass-bright: #9E7D52;
+  --border-brass-dim: #463829;
+  --border-subtle: rgba(158, 125, 82, 0.24);
+  --border-hairline: rgba(242, 231, 211, 0.08);
+
+  /* ---- Text Hierarchy (WCAG AA+ on Charcoal / Espresso) ---- */
+  --text-cream: #F2E7D3;
+  --text-parchment: #D9CBB2;
+  --text-muted: #B9A990;
+  --text-subtle: #A6957E;
+  --text-ink-dark: #16110D;
+
+  /* ---- Warm Brass & Campfire Lantern Accents ---- */
+  --accent-brass: #C89B5B;
+  --accent-brass-bright: #E5B975;
+  --accent-amber: #D98634;
+  --accent-gold: #F6D365;
+  --accent-focus-gold: #FACC15;
+
+  /* ---- Winner Highlight (Unmistakable Emerald Frame) ---- */
+  --winner-emerald: #22C55E;
+  --winner-emerald-bright: #4ADE80;
+  --winner-emerald-deep: #15803D;
+  --winner-emerald-bg: rgba(34, 197, 94, 0.13);
+  --winner-emerald-glow: rgba(34, 197, 94, 0.30);
+  --winner-emerald-glow-soft: rgba(34, 197, 94, 0.14);
+
+  /* ---- Unavailable / Warning / Crimson-Rust States ---- */
+  --unavail-border: #6E4237;
+  --unavail-crimson: #B84233;
+  --unavail-crimson-bright: #E06655;
+  --unavail-bg: rgba(184, 66, 51, 0.14);
+  --warn-ochre: #E3A03B;
+  --warn-ochre-bg: rgba(227, 160, 59, 0.12);
+  --warn-ochre-border: rgba(227, 160, 59, 0.42);
+
+  /* ---- Seasons Palette (Matches crops.js) ---- */
+  --season-autumn: #D97724;
+  --season-autumn-bg: rgba(217, 119, 36, 0.16);
+  --season-winter: #5B9BD5;
+  --season-winter-bg: rgba(91, 155, 213, 0.16);
+  --season-spring: #6BBF59;
+  --season-spring-bg: rgba(107, 191, 89, 0.16);
+  --season-summer: #D65238;
+  --season-summer-bg: rgba(214, 82, 56, 0.16);
+
+  /* ---- DST Nutrient Colors (Matches crops.js) ---- */
+  --nutr-g: #4CC990;
+  --nutr-g-bg: rgba(76, 201, 144, 0.14);
+  --nutr-c: #D49442;
+  --nutr-c-bg: rgba(212, 148, 66, 0.15);
+  --nutr-m: #C67152;
+  --nutr-m-bg: rgba(198, 113, 82, 0.15);
+
+  /* ---- Water Tier Colors ---- */
+  --water-low: #6BBF9B;
+  --water-medium: #5EA6DF;
+  --water-high: #3B82F6;
+
+  /* ---- Top-View Tilled Farm Soil Grid Palette (Echoing image1.png) ---- */
+  --soil-crust: #24160D;
+  --soil-crust-dark: #190F09;
+  --soil-crust-clod: #2E1D12;
+  --soil-tilled: #3D281B;
+  --soil-tilled-light: #4A3122;
+  --soil-tilled-furrow: #311F14;
+  --soil-mound-core: #2B1A10;
+  --soil-mound-edge: #180E08;
+  --soil-turf-gold: #F6D365;
+  --soil-turf-gold-bright: #FFE680;
+  --soil-turf-glow: rgba(246, 211, 101, 0.48);
+
+  /* ---- Crop Role Ring Colors (High-Contrast on Dark Tilled Dirt) ---- */
+  --role-a: #4ADE80;
+  --role-b: #FBBF24;
+  --role-c: #60A5FA;
+  --role-d: #F472B6;
+  --role-e: #C084FC;
+
+  /* ---- Radii, Spacing & Layout ---- */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 11px;
+  --radius-pill: 999px;
+
+  --container-max: 1380px;
+  --container-pad: clamp(0.85rem, 2.2vw, 1.75rem);
+  --section-gap: clamp(1rem, 2vw, 1.5rem);
+
+  /* ---- Elevation & Double-Ink Shadows ---- */
+  --shadow-panel:
+    0 0 0 1px var(--ink-black),
+    0 12px 30px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(242, 231, 211, 0.07);
+  --shadow-card:
+    0 0 0 1px var(--ink-black),
+    0 8px 22px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(242, 231, 211, 0.06);
+  --shadow-btn:
+    0 2px 0 var(--ink-black),
+    inset 0 1px 0 rgba(242, 231, 211, 0.12);
+  --shadow-btn-pressed:
+    inset 0 2px 5px rgba(0, 0, 0, 0.65);
+
+  /* ---- Motion Timings ---- */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --dur-med: 220ms;
+}
