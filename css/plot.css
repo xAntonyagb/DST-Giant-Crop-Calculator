@@ -17,6 +17,15 @@
   align-items: stretch;
 }
 
+.plots-grid[data-plot-count="1"] {
+  grid-template-columns: minmax(0, 520px);
+  justify-content: center;
+}
+
+.plots-grid[data-plot-count="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 /* ==========================================================================
    2. Plot Card Shells & 3 Semantic States (Winner / Suggestion / Unavailable)
    ========================================================================== */
@@ -26,9 +35,7 @@
   flex-direction: column;
   gap: 0.8rem;
   padding: 1rem;
-  background:
-    linear-gradient(180deg, rgba(242, 231, 211, 0.03) 0%, transparent 38%),
-    linear-gradient(180deg, #27201A 0%, #1F1915 100%);
+  background: var(--panel-surface);
   border: 1.5px solid var(--border-brass);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
@@ -145,6 +152,60 @@
   line-height: 1.25;
 }
 
+.plot-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  min-width: 0;
+}
+
+/* Discreet Magnifying Glass Zoom Trigger (bare icon matching gear & modal X) */
+.btn-icon-zoom {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  opacity: 0.72;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.btn-icon-zoom svg.lucide {
+  width: 15px;
+  height: 15px;
+}
+
+.btn-icon-zoom:hover {
+  color: var(--accent-gold);
+  opacity: 1;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  transform: scale(1.08);
+}
+
+.btn-icon-zoom:active {
+  transform: scale(0.98);
+}
+
+.btn-icon-zoom:focus-visible {
+  outline: 2px solid var(--accent-gold);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+  opacity: 1;
+}
+
 /* ---- Status Pill Badges ---- */
 .status-badge {
   display: inline-flex;
@@ -181,12 +242,6 @@
   height: 16px;
   filter: none;
   color: #062110;
-}
-
-.status-badge.is-empty {
-  color: var(--text-muted);
-  background: rgba(242, 231, 211, 0.05);
-  border: 1px dashed var(--border-brass-dim);
 }
 
 /* ==========================================================================
@@ -296,46 +351,40 @@
 .soil-board {
   position: relative;
   width: 100%;
+  max-width: var(--board-max-width, 100%);
   padding: 0;
   margin: 0;
   isolation: isolate;
 }
 
-/* Exact square-tile geometry per plot size */
-.soil-board[data-plot-size="1x1"] {
+.soil-board.is-single-tile {
   aspect-ratio: 1 / 1;
-  max-width: 310px;
 }
 
-.soil-board[data-plot-size="1x2"] {
-  aspect-ratio: 2 / 1;
-  max-width: 100%;
+/* Universal zero-overlap golden-yellow dashed interior tile seams */
+.soil-tile.has-seam-right {
+  border-right: 2.5px dashed var(--soil-turf-gold-bright);
 }
 
-.soil-board[data-plot-size="2x2"] {
-  aspect-ratio: 1 / 1;
-  max-width: 100%;
+.soil-tile.has-seam-bottom {
+  border-bottom: 2.5px dashed var(--soil-turf-gold-bright);
 }
 
-/* Outer Dark Tilled Earth Crust (Extends cleanly outside the golden dashed grid,
-   matching the dark bumpy plowed soil rim visible in DST image1.png) */
+.soil-board.is-dimmed .soil-tile.has-seam-right,
+.soil-board.is-dimmed .soil-tile.has-seam-bottom {
+  border-color: rgba(246, 211, 101, 0.4);
+}
+
+/* Outer shadow box flush with the golden dashed grid (no protruding crust rim) */
 .soil-board::before {
   content: '';
   position: absolute;
-  inset: -10px;
+  inset: 0;
   z-index: 0;
-  border-radius: 10px;
-  background-color: var(--soil-crust);
-  background-image:
-    radial-gradient(circle at 12% 18%, var(--soil-crust-clod) 0 4px, transparent 5px),
-    radial-gradient(circle at 86% 14%, var(--soil-crust-clod) 0 5px, transparent 6px),
-    radial-gradient(circle at 24% 88%, var(--soil-crust-clod) 0 4px, transparent 5px),
-    radial-gradient(circle at 78% 86%, var(--soil-crust-clod) 0 5px, transparent 6px),
-    radial-gradient(ellipse at center, #2A190F 0%, #1A0F09 100%);
-  border: 2px solid var(--ink-black);
-  box-shadow:
-    0 8px 20px rgba(0, 0, 0, 0.72),
-    inset 0 0 12px rgba(0, 0, 0, 0.65);
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.72);
   pointer-events: none;
 }
 
@@ -346,55 +395,11 @@
   z-index: 1;
   display: grid;
   background-color: var(--soil-tilled);
+  background-clip: padding-box;
   border: 2.5px dashed var(--soil-turf-gold);
   box-shadow:
     0 0 12px rgba(246, 211, 101, 0.24),
     inset 0 0 14px rgba(246, 211, 101, 0.14);
-}
-
-.soil-board[data-plot-size="1x1"] .soil-tiles-layer {
-  grid-template-columns: 1fr;
-  grid-template-rows: 1fr;
-}
-
-.soil-board[data-plot-size="1x2"] .soil-tiles-layer {
-  grid-template-columns: repeat(2, 1fr);
-  grid-template-rows: 1fr;
-}
-
-.soil-board[data-plot-size="2x2"] .soil-tiles-layer {
-  grid-template-columns: repeat(2, 1fr);
-  grid-template-rows: repeat(2, 1fr);
-}
-
-/* Crisp Zero-Overlap Centered Golden-Yellow Dashed Interior Seams with Glow */
-.soil-board[data-plot-size="1x2"] .soil-tiles-layer::before,
-.soil-board[data-plot-size="2x2"] .soil-tiles-layer::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: 0;
-  z-index: 3;
-  border-left: 2.5px dashed var(--soil-turf-gold-bright);
-  transform: translateX(-50%);
-  box-shadow: 0 0 5px var(--soil-turf-glow);
-  pointer-events: none;
-}
-
-.soil-board[data-plot-size="2x2"] .soil-tiles-layer::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 0;
-  z-index: 3;
-  border-top: 2.5px dashed var(--soil-turf-gold-bright);
-  transform: translateY(-50%);
-  box-shadow: 0 0 5px var(--soil-turf-glow);
-  pointer-events: none;
 }
 
 /* Individual Tilled Earth Square Tile */
@@ -464,26 +469,9 @@
     opacity var(--dur-fast) var(--ease-out);
 }
 
-/* Proportional Circle Sizing per Plot Geometry (Zero Overlap & Clean Clearance from Dashed Borders) */
-.soil-board[data-plot-size="1x1"] .plot-mound {
-  width: 20%;
-}
-.soil-board[data-plot-size="1x1"] .plot-mound.is-dense {
-  width: 18.5%;
-}
-
-.soil-board[data-plot-size="1x2"] .plot-mound {
-  width: 10.4%;
-}
-.soil-board[data-plot-size="1x2"] .plot-mound.is-dense {
-  width: 10%;
-}
-
-.soil-board[data-plot-size="2x2"] .plot-mound {
-  width: 10.4%;
-}
-.soil-board[data-plot-size="2x2"] .plot-mound.is-dense {
-  width: 10%;
+/* Universal proportional circle sizing driven by --mound-width-pct */
+.soil-board .plot-mound {
+  width: var(--mound-width-pct, 10.4%);
 }
 
 /* Role Color Bindings */
@@ -498,17 +486,15 @@
 .plot-mound.role-E,
 .legend-role-dot.role-E { --role-color: var(--role-e); }
 
-/* Dark Dug-Soil Mound Backdrop */
+/* Simple Parchment Medallion Circle for Planted Mounds */
 .mound-soil-spot {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: radial-gradient(circle at 46% 36%, #543A26 0%, #342114 58%, var(--soil-mound-edge) 100%);
-  border: 1.5px solid var(--role-color);
-  border-color: color-mix(in srgb, var(--role-color) 78%, #0B0907);
-  box-shadow:
-    0 2px 5px rgba(0, 0, 0, 0.82),
-    inset 0 1px 3px rgba(255, 228, 188, 0.14);
+  background: radial-gradient(circle at 42% 36%, rgba(238, 218, 182, 0.26) 0%, rgba(86, 65, 45, 0.72) 66%, rgba(28, 21, 15, 0.94) 100%);
+  border: 1px solid var(--role-color);
+  border-color: color-mix(in srgb, var(--role-color) 72%, rgba(28, 21, 15, 0.92));
+  box-shadow: 0 2px 3px rgba(0, 0, 0, 0.55);
   pointer-events: none;
 }
 
@@ -526,7 +512,7 @@
   pointer-events: none;
 }
 
-/* ---- Focus Crop Golden-Emerald Halo ---- */
+/* ---- Focus Crop Golden Highlight Border (focus crop only, pure yellow) ---- */
 .plot-mound.is-focus {
   z-index: 6;
 }
@@ -536,41 +522,98 @@
   box-shadow:
     0 0 0 1px rgba(250, 204, 21, 0.72),
     0 0 8px rgba(250, 204, 21, 0.45),
-    0 0 12px rgba(34, 197, 94, 0.28),
-    0 2px 5px rgba(0, 0, 0, 0.85);
+    0 2px 5px rgba(0, 0, 0, 0.82);
 }
 
-/* Crisp Focus Star Pip for Instant Identification (hosts ★ glyph cleanly) */
+/* Crisp Focus Star Pip — single-pass SVG centered right on the 45° top-right ring */
 .mound-focus-star {
   position: absolute;
-  top: -3px;
-  right: -3px;
+  top: 14.64%;
+  left: 85.36%;
   z-index: 3;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
   width: 14px;
   height: 14px;
-  font-size: 8.5px;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--ink-black);
-  background: radial-gradient(circle at 35% 35%, #FEF08A 0%, #FACC15 65%, #22C55E 100%);
-  border: 1.5px solid var(--ink-black);
+  padding: 0;
+  transform: translate(-50%, -50%);
+  background: var(--focus-star-pip) center / 100% 100% no-repeat;
+  border: none;
   border-radius: 50%;
-  box-shadow: 0 0 6px rgba(250, 204, 21, 0.85);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
   pointer-events: none;
   user-select: none;
 }
 
-.soil-board[data-plot-size="1x2"] .mound-focus-star,
-.soil-board[data-plot-size="2x2"] .mound-focus-star {
-  top: -1px;
-  right: -1px;
+.soil-board.is-multi-col .mound-focus-star {
   width: 11px;
   height: 11px;
-  font-size: 7px;
+}
+
+.soil-board.is-compact-mounds .mound-focus-star {
+  width: 9px;
+  height: 9px;
+}
+
+/* Mega-Grid Fast Path (>= 6 cols or rows, up to 15x15 = 225 tiles / 2,250 mounds) */
+.soil-board.is-mega-grid {
+  contain: layout style paint;
+}
+
+.soil-board.is-mega-grid .soil-tiles-layer {
   border-width: 1px;
+  box-shadow: none;
+}
+
+.soil-board.is-mega-grid .soil-tile {
+  background-image: none;
+  box-shadow: none;
+}
+
+.soil-board.is-mega-grid .soil-tile.has-seam-right {
+  border-right-width: 1px;
+}
+
+.soil-board.is-mega-grid .soil-tile.has-seam-bottom {
+  border-bottom-width: 1px;
+}
+
+.soil-board.is-mega-grid .soil-tile-label,
+.soil-board.is-mega-grid .mound-focus-star {
+  display: none;
+}
+
+.soil-board.is-mega-grid .plot-mound {
+  transition: none;
+}
+
+.soil-board.is-mega-grid .mound-soil-spot {
+  background: rgba(64, 46, 32, 0.88);
+  box-shadow: none;
+}
+
+.soil-board.is-mega-grid .plot-mound.is-focus .mound-soil-spot {
+  border-width: 1.5px;
+  box-shadow: none;
+}
+
+.soil-board.is-mega-grid .dual-bar-sep {
+  box-shadow: none;
+}
+
+/* Slightly larger star pips inside the large zoom modal */
+.soil-board.is-zoom-view .mound-focus-star {
+  width: 20px;
+  height: 20px;
+}
+
+.soil-board.is-zoom-view.is-multi-col .mound-focus-star {
+  width: 16px;
+  height: 16px;
+}
+
+.soil-board.is-zoom-view.is-compact-mounds .mound-focus-star {
+  width: 12px;
+  height: 12px;
 }
 
 /* Mound Hover & Keyboard Focus */
@@ -618,12 +661,6 @@
 .soil-board.is-dimmed .soil-tiles-layer {
   border-color: rgba(246, 211, 101, 0.42);
   box-shadow: none;
-}
-
-.soil-board.is-dimmed .soil-tiles-layer::before,
-.soil-board.is-dimmed .soil-tiles-layer::after {
-  border-color: rgba(246, 211, 101, 0.4);
-  filter: none;
 }
 
 .soil-board.is-dimmed .soil-tile {
@@ -857,11 +894,11 @@
 .legend-crop-img {
   width: 34px;
   height: 34px;
-  padding: 1px;
+  padding: 2px;
   flex-shrink: 0;
   object-fit: contain;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(238, 218, 182, 0.22) 0%, rgba(64, 48, 34, 0.32) 70%, transparent 100%);
+  border-radius: 0;
+  background: radial-gradient(circle closest-side, rgba(238, 218, 182, 0.22) 0%, rgba(200, 155, 91, 0.09) 55%, transparent 100%);
 }
 
 .legend-qty {
@@ -901,21 +938,15 @@
 }
 
 .legend-focus-tag {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  padding: 0;
   flex-shrink: 0;
-  padding: 0.08rem 0.42rem;
-  font-family: var(--font-ui);
-  font-size: 0.62rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  line-height: 1.25;
-  color: #062110;
-  background: linear-gradient(180deg, #FEF08A 0%, #FACC15 100%);
-  border: 1px solid rgba(11, 9, 7, 0.55);
-  border-radius: var(--radius-pill);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  background: var(--focus-star-pip) center / 100% 100% no-repeat;
+  border: none;
+  border-radius: 50%;
+  user-select: none;
 }
 
 .legend-row.is-focus .legend-pt {
@@ -967,14 +998,13 @@
 
 .equiv-swap-btn:hover:not(.is-active) {
   color: var(--text-cream);
-  background: rgba(242, 231, 211, 0.08);
+  background: rgba(242, 231, 211, 0.07);
 }
 
 .equiv-swap-btn.is-active {
-  color: var(--text-ink-dark);
-  background: linear-gradient(180deg, #E6BE78 0%, #C69348 100%);
-  border-color: #F6D89E;
-  font-weight: 700;
+  color: var(--text-cream);
+  background: #3F3123;
+  border-color: var(--accent-brass);
 }
 
 /* ==========================================================================
@@ -991,14 +1021,18 @@
   }
 }
 
-/* Tablet (768px – 1159px): 1x1 & 1x2 side-by-side, 2x2 centered wide below */
+/* Tablet (768px – 1159px): 2 columns; 3rd card centered wide below when 3 plots active */
 @media (max-width: 1159px) {
   .plots-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1rem;
   }
 
-  .plot-card[data-plot="2x2"] {
+  .plots-grid[data-plot-count="1"] {
+    grid-template-columns: minmax(0, 520px);
+  }
+
+  .plots-grid[data-plot-count="3"] > .plot-card:last-child {
     grid-column: 1 / -1;
     max-width: 580px;
     width: 100%;
@@ -1012,12 +1046,13 @@
 
 /* Mobile (< 768px): Single-column clean vertical showcase */
 @media (max-width: 767px) {
-  .plots-grid {
+  .plots-grid,
+  .plots-grid[data-plot-count] {
     grid-template-columns: 1fr;
     gap: 1rem;
   }
 
-  .plot-card[data-plot="2x2"] {
+  .plots-grid[data-plot-count="3"] > .plot-card:last-child {
     grid-column: auto;
     max-width: none;
   }
@@ -1027,7 +1062,7 @@
     padding: 16px 14px;
   }
 
-  .soil-board[data-plot-size="1x1"] {
+  .soil-board.is-single-tile {
     max-width: 260px;
   }
 
@@ -1073,7 +1108,7 @@
   }
 
   .soil-board::before {
-    inset: -8px;
+    inset: 0;
   }
 
   .legend-row {

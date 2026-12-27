@@ -8,7 +8,10 @@
 
   var DSTFarm = (root.DSTFarm = root.DSTFarm || {});
 
-  DSTFarm.PLOT_ORDER = ['1x1', '1x2', '2x2'];
+  DSTFarm.MIN_PLOT_DIM = 1;
+  DSTFarm.MAX_PLOT_DIM = 15;
+  DSTFarm.DEFAULT_PLOT_SIZES = ['1x1', '1x2', '2x2'];
+  DSTFarm.PLOT_ORDER = DSTFarm.DEFAULT_PLOT_SIZES.slice();
 
   DSTFarm.PLOT_SPECS = {
     '1x1': { id: '1x1', label: '1×1', cols: 1, rows: 1, tileCount: 1, worldWidth: 4, worldHeight: 4, maxPlantsClassic: 9, maxPlantsFull: 10 },
@@ -4021,61 +4024,188 @@
   }
 
   /**
+   * Returns true if plotId is one of the built-in default plot sizes.
+   * @param {string} plotId
+   * @returns {boolean}
+   */
+  DSTFarm.isBuiltInPlotSize = function isBuiltInPlotSize(plotId) {
+    return typeof plotId === 'string' && DSTFarm.DEFAULT_PLOT_SIZES.indexOf(plotId.trim()) !== -1;
+  };
+
+  /**
+   * Formats a tile count into a human-readable singular/plural label.
+   * @param {number} tileCount
+   * @returns {string}
+   */
+  DSTFarm.formatTileCountLabel = function formatTileCountLabel(tileCount) {
+    return tileCount === 1 ? '1 Tile' : tileCount + ' Tiles';
+  };
+
+  /**
+   * Resolves a plot spec for built-in or custom ('ROWSxCOLS') IDs.
+   * Rows and cols must be integers between MIN_PLOT_DIM and MAX_PLOT_DIM.
+   * @param {string} plotId
+   * @returns {Object|null}
+   */
+  DSTFarm.getPlotSpec = function getPlotSpec(plotId) {
+    if (!plotId || typeof plotId !== 'string') return null;
+    var trimmed = plotId.trim();
+    if (Object.prototype.hasOwnProperty.call(DSTFarm.PLOT_SPECS, trimmed)) {
+      return DSTFarm.PLOT_SPECS[trimmed];
+    }
+    var match = /^([1-9]\d*)x([1-9]\d*)$/.exec(trimmed);
+    if (!match) return null;
+    var rows = parseInt(match[1], 10);
+    var cols = parseInt(match[2], 10);
+    if (
+      rows < DSTFarm.MIN_PLOT_DIM || rows > DSTFarm.MAX_PLOT_DIM ||
+      cols < DSTFarm.MIN_PLOT_DIM || cols > DSTFarm.MAX_PLOT_DIM
+    ) {
+      return null;
+    }
+    var tileCount = rows * cols;
+    var id = rows + 'x' + cols;
+    return {
+      id: id,
+      label: rows + '×' + cols,
+      cols: cols,
+      rows: rows,
+      tileCount: tileCount,
+      worldWidth: cols * 4,
+      worldHeight: rows * 4,
+      maxPlantsClassic: tileCount * 9,
+      maxPlantsFull: tileCount * 10,
+      isCustom: true
+    };
+  };
+
+  /**
+   * Deduplicates, validates, and sorts plot IDs: built-ins in DEFAULT_PLOT_SIZES order first,
+   * then custom sizes sorted by tileCount, rows, cols.
+   * @param {string[]} ids
+   * @returns {string[]}
+   */
+  DSTFarm.sortPlotIds = function sortPlotIds(ids) {
+    if (!Array.isArray(ids)) return [];
+    var seen = {};
+    var valid = [];
+    for (var i = 0; i < ids.length; i++) {
+      var spec = DSTFarm.getPlotSpec(ids[i]);
+      if (!spec || seen[spec.id]) continue;
+      seen[spec.id] = true;
+      valid.push(spec);
+    }
+    valid.sort(function (a, b) {
+      var ai = DSTFarm.DEFAULT_PLOT_SIZES.indexOf(a.id);
+      var bi = DSTFarm.DEFAULT_PLOT_SIZES.indexOf(b.id);
+      if (ai !== -1 && bi !== -1) return ai - bi;
+      if (ai !== -1) return -1;
+      if (bi !== -1) return 1;
+      if (a.tileCount !== b.tileCount) return a.tileCount - b.tileCount;
+      if (a.rows !== b.rows) return a.rows - b.rows;
+      return a.cols - b.cols;
+    });
+    return valid.map(function (spec) {
+      return spec.id;
+    });
+  };
+
+  /**
+   * Validates, deduplicates, and sorts a plot size list, falling back to fallbackList
+   * or DEFAULT_PLOT_SIZES if empty.
+   * @param {string[]} list
+   * @param {string[]} [fallbackList]
+   * @returns {string[]}
+   */
+  DSTFarm.normalizePlotSizes = function normalizePlotSizes(list, fallbackList) {
+    var normalized = DSTFarm.sortPlotIds(list);
+    if (normalized.length > 0) return normalized;
+    if (Array.isArray(fallbackList)) {
+      return DSTFarm.sortPlotIds(fallbackList);
+    }
+    return DSTFarm.DEFAULT_PLOT_SIZES.slice();
+  };
+
+  /**
+   * Normalizes custom and enabled plot size arrays together, guaranteeing at least one
+   * valid enabled plot size (falling back to DEFAULT_PLOT_SIZES.slice() if none are valid).
+   * @param {string[]} customList
+   * @param {string[]} enabledList
+   * @returns {{ customPlotSizes: string[], enabledPlotSizes: string[] }}
+   */
+  DSTFarm.normalizePlotSizeConfig = function normalizePlotSizeConfig(customList, enabledList) {
+    var customPlotSizes = DSTFarm.sortPlotIds(customList).filter(function (id) {
+      return !DSTFarm.isBuiltInPlotSize(id);
+    });
+    var allowed = {};
+    for (var i = 0; i < DSTFarm.DEFAULT_PLOT_SIZES.length; i++) {
+      allowed[DSTFarm.DEFAULT_PLOT_SIZES[i]] = true;
+    }
+    for (var j = 0; j < customPlotSizes.length; j++) {
+      allowed[customPlotSizes[j]] = true;
+    }
+    var rawEnabled = Array.isArray(enabledList) ? enabledList : DSTFarm.DEFAULT_PLOT_SIZES;
+    var enabledPlotSizes = DSTFarm.sortPlotIds(rawEnabled).filter(function (id) {
+      return Boolean(allowed[id]);
+    });
+    if (enabledPlotSizes.length === 0) {
+      enabledPlotSizes = DSTFarm.DEFAULT_PLOT_SIZES.slice();
+    }
+    return {
+      customPlotSizes: customPlotSizes,
+      enabledPlotSizes: enabledPlotSizes
+    };
+  };
+
+  /**
    * Scales a native layout cleanly onto targetPlotSize by tiling identical balanced blocks.
-   * Valid mappings:
-   *   - '1x1' -> '1x1' (1x), '1x2' (2x horizontal), '2x2' (4x grid)
-   *   - '1x2' -> '1x2' (1x), '2x2' (2x vertical stack)
-   *   - '2x2' -> '2x2' (1x)
-   * All downsizing mappings return null.
+   * Supports built-in and custom ('ROWSxCOLS', MIN_PLOT_DIM..MAX_PLOT_DIM) sizes.
+   * Non-square layouts (e.g. '1x2') may also rotate 90° onto transposed targets (e.g. '2x1').
+   * All downsizing / non-divisible mappings return null.
    *
    * @param {Object} baseLayout
-   * @param {'1x1'|'1x2'|'2x2'} targetPlotSize
+   * @param {string} targetPlotSize
    * @returns {Object|null}
    */
   DSTFarm.tileLayoutToPlot = function tileLayoutToPlot(baseLayout, targetPlotSize) {
-    if (!baseLayout || !DSTFarm.PLOT_SPECS[targetPlotSize]) return null;
+    if (!baseLayout) return null;
+    var targetSpec = DSTFarm.getPlotSpec(targetPlotSize);
+    if (!targetSpec) return null;
 
-    var targetSpec = DSTFarm.PLOT_SPECS[targetPlotSize];
-    var src = baseLayout.nativePlot;
-    var dxList = null;
-    var dyList = null;
-    var tilingLabelPt = null;
+    var baseRows = Number(baseLayout.tileRows) || 1;
+    var baseCols = Number(baseLayout.tileCols) || 1;
+    var targetRows = targetSpec.rows;
+    var targetCols = targetSpec.cols;
 
-    if (src === '1x1') {
-      if (targetPlotSize === '1x1') {
-        dxList = [0];
-        dyList = [0];
-        tilingLabelPt = null;
-      } else if (targetPlotSize === '1x2') {
-        dxList = [0, 1];
-        dyList = [0];
-        tilingLabelPt = '1×1 pattern tiled 2×';
-      } else if (targetPlotSize === '2x2') {
-        dxList = [0, 1];
-        dyList = [0, 1];
-        tilingLabelPt = '1×1 pattern tiled 4×';
-      }
-    } else if (src === '1x2') {
-      if (targetPlotSize === '1x2') {
-        dxList = [0];
-        dyList = [0];
-        tilingLabelPt = null;
-      } else if (targetPlotSize === '2x2') {
-        dxList = [0];
-        dyList = [0, 1];
-        tilingLabelPt = '1×2 pattern tiled 2×';
-      }
-    } else if (src === '2x2') {
-      if (targetPlotSize === '2x2') {
-        dxList = [0];
-        dyList = [0];
-        tilingLabelPt = null;
-      }
+    var rotate90 = false;
+    var stepCols = baseCols;
+    var stepRows = baseRows;
+
+    if (targetRows % baseRows === 0 && targetCols % baseCols === 0) {
+      rotate90 = false;
+      stepRows = baseRows;
+      stepCols = baseCols;
+    } else if (baseRows !== baseCols && targetRows % baseCols === 0 && targetCols % baseRows === 0) {
+      rotate90 = true;
+      stepRows = baseCols;
+      stepCols = baseRows;
+    } else {
+      return null;
     }
 
-    if (!dxList || !dyList) return null;
+    var dxList = [];
+    for (var cx = 0; cx < targetCols; cx += stepCols) {
+      dxList.push(cx);
+    }
+    var dyList = [];
+    for (var ry = 0; ry < targetRows; ry += stepRows) {
+      dyList.push(ry);
+    }
 
     var mult = dxList.length * dyList.length;
+    var srcLabel = baseLayout.nativePlot ? baseLayout.nativePlot.replace('x', '×') : (baseRows + '×' + baseCols);
+    var tilingLabelPt = mult > 1 ? (srcLabel + ' pattern tiled ' + mult + '×') : null;
+
     var scaledRoleCounts = {};
     var roleKeys = Object.keys(baseLayout.totalRoleCounts);
     for (var rk = 0; rk < roleKeys.length; rk++) {
@@ -4090,10 +4220,16 @@
         var dx = dxList[xi];
         for (var si = 0; si < baseLayout.slots.length; si++) {
           var s = baseLayout.slots[si];
+          var tCol = rotate90 ? s.tile[1] : s.tile[0];
+          var tRow = rotate90 ? s.tile[0] : s.tile[1];
+          var lx = rotate90 ? s.localXY[1] : s.localXY[0];
+          var ly = rotate90 ? s.localXY[0] : s.localXY[1];
+          var wx = rotate90 ? s.worldXY[1] : s.worldXY[0];
+          var wy = rotate90 ? s.worldXY[0] : s.worldXY[1];
           scaledSlots.push({
-            tile: [s.tile[0] + dx, s.tile[1] + dy],
-            localXY: [s.localXY[0], s.localXY[1]],
-            worldXY: [round3(s.worldXY[0] + dx * 4), round3(s.worldXY[1] + dy * 4)],
+            tile: [tCol + dx, tRow + dy],
+            localXY: [lx, ly],
+            worldXY: [round3(wx + dx * 4), round3(wy + dy * 4)],
             role: s.role
           });
         }
@@ -4103,7 +4239,7 @@
     return {
       id: baseLayout.id,
       nativePlot: baseLayout.nativePlot,
-      targetPlot: targetPlotSize,
+      targetPlot: targetSpec.id,
       ratio: baseLayout.ratio,
       ratioWeights: Object.assign({}, baseLayout.ratioWeights),
       tileCols: targetSpec.cols,
@@ -4125,6 +4261,7 @@
       notePt: baseLayout.notePt,
       tilingMultiplier: mult,
       isTiled: mult > 1,
+      isRotated: rotate90,
       tilingLabelPt: tilingLabelPt,
       slots: scaledSlots
     };

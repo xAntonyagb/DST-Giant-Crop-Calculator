@@ -3,12 +3,6 @@
 
   var DEFAULT_FALLBACK_COLOR = '#5A4632';
 
-  var PLOT_DIM_FALLBACK = {
-    '1x1': { cols: 1, rows: 1, tileCount: 1 },
-    '1x2': { cols: 2, rows: 1, tileCount: 2 },
-    '2x2': { cols: 2, rows: 2, tileCount: 4 }
-  };
-
   /**
    * Safely escapes special HTML characters for element content or attributes.
    * @param {*} value
@@ -356,7 +350,7 @@
       '<div class="tip-title tip-title-stack">' +
       '<div class="tip-title-row">' +
       '<strong>' + escapeHtml(titleText) + '</strong>' +
-      (slot.isFocus ? ' <span class="tip-focus-badge">Focus</span>' : '') +
+      (slot.isFocus ? ' <span class="tip-focus-badge" role="img" aria-label="Focus crop" title="Focus crop"></span>' : '') +
       '</div>' +
       (typeLabel ? '<span class="tip-subtitle">' + escapeHtml(typeLabel) + '</span>' : '') +
       '</div>' +
@@ -372,22 +366,63 @@
     );
   }
 
+  function getSpecSafe(plotSize) {
+    if (DSTFarm.getPlotSpec) {
+      var resolved = DSTFarm.getPlotSpec(plotSize);
+      if (resolved) return resolved;
+    }
+    return { cols: 1, rows: 1, tileCount: 1 };
+  }
+
+  function buildBoardStyle(tileCols, tileRows, isDense, isZoomed) {
+    var aspect = tileCols + ' / ' + tileRows;
+    var maxW = '100%';
+    if (!isZoomed) {
+      if (tileCols === 1 && tileRows === 1) {
+        maxW = '310px';
+      } else if (tileRows > tileCols) {
+        maxW = 'min(100%, ' + Math.round((360 * tileCols) / tileRows) + 'px)';
+      }
+    }
+    var moundPct = tileCols === 1 ? (isDense ? 18.5 : 20) : (isDense ? 20 : 20.8) / tileCols;
+    return (
+      'aspect-ratio: ' + aspect + ';' +
+      ' --board-max-width: ' + maxW + ';' +
+      ' --mound-width-pct: ' + moundPct.toFixed(3) + '%;'
+    );
+  }
+
+  function buildBoardClasses(tileCols, tileRows, spec, isZoomed) {
+    var cls = 'soil-board';
+    if (tileCols === 1 && tileRows === 1) cls += ' is-single-tile';
+    if (tileCols >= 2) cls += ' is-multi-col';
+    if (tileCols >= 3) cls += ' is-compact-mounds';
+    if (tileCols >= 6 || tileRows >= 6) cls += ' is-mega-grid';
+    if (isZoomed) cls += ' is-zoom-view';
+    if (!spec || spec.isCustom === true) cls += ' is-custom-plot';
+    return cls;
+  }
+
   /**
-   * Builds the square-divided tilled turf tiles HTML layer (T1..T4).
+   * Builds the square-divided tilled turf tiles HTML layer (T1..Tn).
    * @param {number} tileCols
    * @param {number} tileRows
+   * @param {boolean} [omitLabels]
    * @returns {string}
    */
-  function renderTilesLayerHtml(tileCols, tileRows) {
-    var html = '';
+  function renderTilesLayerHtml(tileCols, tileRows, omitLabels) {
+    var parts = [];
     var idx = 0;
     for (var r = 0; r < tileRows; r++) {
+      var seamBottom = r < tileRows - 1 ? ' has-seam-bottom' : '';
       for (var c = 0; c < tileCols; c++) {
         idx += 1;
-        html +=
-          '<div class="soil-tile" data-tile-col="' + c + '" data-tile-row="' + r + '" aria-hidden="true">' +
-          '<span class="soil-tile-label">T' + idx + '</span>' +
-          '</div>';
+        var seamRight = c < tileCols - 1 ? ' has-seam-right' : '';
+        parts.push(
+          '<div class="soil-tile' + seamRight + seamBottom + '" data-tile-col="' + c + '" data-tile-row="' + r + '" aria-hidden="true">' +
+          (omitLabels ? '' : '<span class="soil-tile-label">T' + idx + '</span>') +
+          '</div>'
+        );
       }
     }
     return (
@@ -396,7 +431,7 @@
       ', 1fr); grid-template-rows: repeat(' +
       tileRows +
       ', 1fr);">' +
-      html +
+      parts.join('') +
       '</div>'
     );
   }
@@ -419,13 +454,20 @@
       return renderUnavailableSoilSilhouetteHtml(plotSize);
     }
 
-    var fallbackDim = PLOT_DIM_FALLBACK[plotSize] || PLOT_DIM_FALLBACK['1x1'];
-    var tileCols = Number(layout.tileCols) || fallbackDim.cols;
-    var tileRows = Number(layout.tileRows) || fallbackDim.rows;
+    var spec = getSpecSafe(plotSize);
+    var tileCols = Number(layout.tileCols) || spec.cols;
+    var tileRows = Number(layout.tileRows) || spec.rows;
     var worldWidth = tileCols * 4;
     var worldHeight = tileRows * 4;
     var isDense = Number(layout.plantsPerTile) === 10;
-    var spriteSize = plotSize === '1x1' ? 60 : (plotSize === '1x2' ? 48 : 44);
+    var isZoomed = Boolean(opts.zoomed);
+    var isMegaGrid = tileCols >= 6 || tileRows >= 6;
+    var spriteSize = isZoomed
+      ? (isMegaGrid ? 32 : (tileCols === 1 ? 96 : (tileCols === 2 ? 72 : 54)))
+      : (isMegaGrid ? 24 : (tileCols === 1 ? 60 : (tileCols === 2 ? (tileRows === 1 ? 48 : 44) : 36)));
+    var dualBarSize = isZoomed
+      ? (isMegaGrid ? 16 : (tileCols === 1 ? 36 : 26))
+      : (isMegaGrid ? 12 : (tileCols === 1 ? 22 : 18));
 
     var cropsMap = DSTFarm.CROPS || {};
     var roleMap = {};
@@ -435,7 +477,8 @@
       if (rItem && rItem.role) roleMap[rItem.role] = rItem;
     }
     var placedSlots = Array.isArray(evaluation.placedSlots) ? evaluation.placedSlots : [];
-    var moundsHtml = '';
+    var moundParts = new Array(placedSlots.length);
+    var roleMetaCache = {};
 
     for (var i = 0; i < placedSlots.length; i++) {
       var slot = placedSlots[i];
@@ -444,66 +487,130 @@
       var topPct = ((Number(xy[1]) || 0) / worldHeight) * 100;
       var role = slot.role || 'A';
       var cropId = slot.cropId || '';
-      var crop = cropsMap[cropId] || null;
-      var ra = roleMap[role] || null;
-      var isDual = Boolean(ra && ra.canSwap && !ra.isEquivSelected && Array.isArray(ra.options) && ra.options.length > 1);
-      var tileCoord = Array.isArray(slot.tile) ? slot.tile : [0, 0];
-      var tileCol = (Number(tileCoord[0]) || 0) + 1;
-      var tileRow = (Number(tileCoord[1]) || 0) + 1;
+      var isFocus = Boolean(slot.isFocus);
+      var isGiantFlag = slot.isGiant === false ? false : true;
+      var metaKey = role + '|' + cropId + '|' + (isFocus ? '1' : '0') + '|' + (isGiantFlag ? '1' : '0');
+      var meta = roleMetaCache[metaKey];
 
-      var moundClasses =
-        'plot-mound role-' + escapeHtml(role) +
-        (slot.isFocus ? ' is-focus' : '') +
-        (isDense ? ' is-dense' : '') +
-        (isDual ? ' is-dual' : '');
+      if (!meta) {
+        var crop = cropsMap[cropId] || null;
+        var ra = roleMap[role] || null;
+        var isDual = Boolean(ra && ra.canSwap && !ra.isEquivSelected && Array.isArray(ra.options) && ra.options.length > 1);
+        var escRole = escapeHtml(role);
+        var escCropId = escapeHtml(cropId);
+        var labelName = isDual
+          ? ra.options.map(function (id) { return cropsMap[id] ? cropsMap[id].nameEn : id; }).join(' or ')
+          : (crop ? crop.nameEn : cropId);
+        var escLabelName = escapeHtml(labelName);
+        var slotIconStyle = autoIcons ? (isGiantFlag ? 'giant' : 'normal') : iconStyle;
+        var spriteHtml = isDual
+          ? renderDualCropBarHtml(ra.options, {
+              className: 'mound-dual-bar',
+              iconStyle: slotIconStyle,
+              sizePx: dualBarSize
+            })
+          : renderCropImgHtml(cropId, {
+              iconStyle: slotIconStyle,
+              className: 'mound-sprite',
+              sizePx: spriteSize,
+              eager: true,
+              decorative: true
+            });
 
-      var labelName = isDual
-        ? ra.options.map(function (id) { return cropsMap[id] ? cropsMap[id].nameEn : id; }).join(' or ')
-        : (crop ? crop.nameEn : cropId);
+        var moundClasses =
+          'plot-mound role-' + escRole +
+          (isFocus ? ' is-focus' : '') +
+          (isDense ? ' is-dense' : '') +
+          (isDual ? ' is-dual' : '');
 
-      var ariaLabel =
-        labelName +
-        (slot.isFocus ? ', focus crop' : '') +
-        ', role ' + role +
-        ', tile ' + tileCol + ' by ' + tileRow +
-        ', ' + (slot.isGiant === false ? 'regular (non-giant) crop' : 'giant family guaranteed');
+        var ariaPrefix = '';
+        var ariaSuffix = '';
+        var escTipBefore = '';
+        var escTipAfter = '';
 
-      var slotIconStyle = autoIcons ? (slot.isGiant === false ? 'normal' : 'giant') : iconStyle;
-      var tooltipHtml = buildMoundTooltipHtml(slot, crop, layout, ra);
-      var spriteHtml = isDual
-        ? renderDualCropBarHtml(ra.options, {
-            className: 'mound-dual-bar',
-            iconStyle: slotIconStyle,
-            sizePx: plotSize === '1x1' ? 22 : 18
-          })
-        : renderCropImgHtml(cropId, {
-            iconStyle: slotIconStyle,
-            className: 'mound-sprite',
-            sizePx: spriteSize,
-            eager: true,
-            decorative: true
-          });
+        if (!isMegaGrid) {
+          ariaPrefix = escLabelName + (isFocus ? ', focus crop' : '') + ', role ' + escRole + ', tile ';
+          ariaSuffix = ', ' + (isGiantFlag ? 'giant family guaranteed' : 'regular (non-giant) crop');
 
-      moundsHtml +=
-        '<div class="' + moundClasses + '"' +
-        ' style="left: ' + leftPct.toFixed(3) + '%; top: ' + topPct.toFixed(3) + '%;"' +
-        ' tabindex="0"' +
-        ' role="img"' +
-        ' aria-label="' + escapeHtml(ariaLabel) + '"' +
-        ' data-role="' + escapeHtml(role) + '"' +
-        ' data-crop="' + escapeHtml(cropId) + '"' +
-        ' data-tippy-content="' + escapeHtml(tooltipHtml) + '">' +
-        '<span class="mound-soil-spot" aria-hidden="true"></span>' +
-        spriteHtml +
-        (slot.isFocus ? '<span class="mound-focus-star" aria-hidden="true">★</span>' : '') +
-        '</div>';
+          var sampleSlot = {
+            tile: [0, 0],
+            role: role,
+            cropId: cropId,
+            isFocus: isFocus,
+            isGiant: isGiantFlag
+          };
+          var sampleTip = buildMoundTooltipHtml(sampleSlot, crop, layout, ra);
+          var posMarker = '(1, 1)';
+          var splitAt = sampleTip.indexOf('<span class="tip-pos-coords">' + posMarker + '</span>');
+          if (splitAt !== -1) {
+            var coordStart = splitAt + '<span class="tip-pos-coords">'.length;
+            var coordEnd = coordStart + posMarker.length;
+            escTipBefore = escapeHtml(sampleTip.slice(0, coordStart));
+            escTipAfter = escapeHtml(sampleTip.slice(coordEnd));
+          } else {
+            var metaPosAt = sampleTip.indexOf('Tile ' + posMarker);
+            if (metaPosAt !== -1) {
+              var mStart = metaPosAt + 'Tile '.length;
+              escTipBefore = escapeHtml(sampleTip.slice(0, mStart));
+              escTipAfter = escapeHtml(sampleTip.slice(mStart + posMarker.length));
+            } else {
+              escTipBefore = escapeHtml(sampleTip);
+              escTipAfter = '';
+            }
+          }
+        }
+
+        meta = {
+          prefixHtml:
+            '<div class="' + moundClasses + '" style="left: ',
+          attrHtmlMega:
+            '%;" tabindex="0" role="img" title="' + escLabelName +
+            '" data-role="' + escRole + '" data-crop="' + escCropId + '">',
+          ariaPrefix: ariaPrefix,
+          ariaSuffix: ariaSuffix,
+          escRole: escRole,
+          escCropId: escCropId,
+          escTipBefore: escTipBefore,
+          escTipAfter: escTipAfter,
+          tailHtml:
+            '<span class="mound-soil-spot" aria-hidden="true"></span>' +
+            spriteHtml +
+            (!isMegaGrid && isFocus ? '<span class="mound-focus-star" aria-hidden="true"></span>' : '') +
+            '</div>'
+        };
+        roleMetaCache[metaKey] = meta;
+      }
+
+      if (isMegaGrid) {
+        moundParts[i] =
+          meta.prefixHtml + leftPct.toFixed(2) + '%; top: ' + topPct.toFixed(2) +
+          meta.attrHtmlMega +
+          meta.tailHtml;
+      } else {
+        var tileCoord = Array.isArray(slot.tile) ? slot.tile : [0, 0];
+        var tileCol = (Number(tileCoord[0]) || 0) + 1;
+        var tileRow = (Number(tileCoord[1]) || 0) + 1;
+        var coordText = meta.escTipAfter ? '(' + tileCol + ', ' + tileRow + ')' : '';
+
+        moundParts[i] =
+          meta.prefixHtml + leftPct.toFixed(3) + '%; top: ' + topPct.toFixed(3) + '%;"' +
+          ' tabindex="0" role="img"' +
+          ' aria-label="' + meta.ariaPrefix + tileCol + ' by ' + tileRow + meta.ariaSuffix + '"' +
+          ' data-role="' + meta.escRole + '"' +
+          ' data-crop="' + meta.escCropId + '"' +
+          ' data-tippy-content="' + meta.escTipBefore + coordText + meta.escTipAfter + '">' +
+          meta.tailHtml;
+      }
     }
 
+    var boardClass = buildBoardClasses(tileCols, tileRows, spec, isZoomed);
+    var boardStyle = ' style="' + buildBoardStyle(tileCols, tileRows, isDense, isZoomed) + '"';
+
     return (
-      '<div class="soil-board" data-plot-size="' + escapeHtml(plotSize) + '">' +
-      renderTilesLayerHtml(tileCols, tileRows) +
+      '<div class="' + boardClass + '" data-plot-size="' + escapeHtml(plotSize) + '"' + boardStyle + '>' +
+      renderTilesLayerHtml(tileCols, tileRows, isMegaGrid) +
       '<div class="soil-mounds-layer">' +
-      moundsHtml +
+      moundParts.join('') +
       '</div>' +
       '</div>'
     );
@@ -512,19 +619,23 @@
   /**
    * Renders a dimmed, desaturated empty square-divided soil silhouette with
    * optional centered UNAVAILABLE stamp so unavailable/empty plot cards stay balanced visually.
-   * @param {'1x1'|'1x2'|'2x2'} plotSize
+   * @param {string} plotSize
    * @param {Object} [options] - { showStamp?: boolean }
    * @returns {string}
    */
   function renderUnavailableSoilSilhouetteHtml(plotSize, options) {
-    var specs = DSTFarm.PLOT_SPECS || {};
-    var spec = specs[plotSize] || PLOT_DIM_FALLBACK[plotSize] || PLOT_DIM_FALLBACK['1x1'];
+    var spec = getSpecSafe(plotSize);
     var tileCols = Number(spec.cols) || 1;
     var tileRows = Number(spec.rows) || 1;
     var showStamp = !options || options.showStamp !== false;
+    var boardClass =
+      buildBoardClasses(tileCols, tileRows, spec) +
+      ' is-dimmed' +
+      (showStamp ? '' : ' is-empty-board');
+    var boardStyle = ' style="' + buildBoardStyle(tileCols, tileRows, false) + '"';
 
     return (
-      '<div class="soil-board is-dimmed' + (showStamp ? '' : ' is-empty-board') + '" data-plot-size="' + escapeHtml(plotSize) + '" aria-hidden="true">' +
+      '<div class="' + boardClass + '" data-plot-size="' + escapeHtml(plotSize) + '"' + boardStyle + ' aria-hidden="true">' +
       renderTilesLayerHtml(tileCols, tileRows) +
       '</div>' +
       (showStamp ? '<div class="unavailable-stamp" aria-hidden="true"><span>UNAVAILABLE</span></div>' : '')

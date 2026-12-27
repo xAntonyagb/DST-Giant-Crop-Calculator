@@ -1,6 +1,10 @@
 (function (DSTFarm) {
   'use strict';
 
+  var TILE_SIZES_STORAGE_KEY = 'dst_farm_tile_sizes_v1';
+  var DEFAULT_CUSTOM_ROWS = 2;
+  var DEFAULT_CUSTOM_COLS = 3;
+
   var DEFAULT_STATE = {
     season: null,
     focusCropId: null,
@@ -11,12 +15,13 @@
     layoutVariantOverrides: {},
     companionPlotFilter: 'all',
     seedCount: null,
-    companionMode: 'both'
+    companionMode: 'both',
+    customPlotSizes: [],
+    enabledPlotSizes: getDefaultPlotSizes()
   };
 
   var VALID_RANKS = { focus_giants: true, total_giants: true, per_tile: true, minimum: true };
   var VALID_DENSITIES = { all: true, classic_3x3: true };
-  var VALID_COMP_PLOTS = { all: true, '1x1': true, '1x2': true, '2x2': true };
 
   var state = cloneState(DEFAULT_STATE);
   var initialized = false;
@@ -28,17 +33,182 @@
   var secondaryGridCropId = undefined;
   var summaryBarCropId = undefined;
   var companionFiltersBuilt = false;
+  var companionFiltersKey = '';
   var companionCardsBuilt = false;
   var lastPlotsEmpty = undefined;
   var lastCompanionsEmpty = undefined;
   var staticChromeHydrated = false;
+  var lastSolverResult = null;
+  var zoomPlotSize = null;
+  var zoomScale = 1;
+  var ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
+
+  function getMinPlotDim() {
+    var v = Number(DSTFarm.MIN_PLOT_DIM);
+    return isFinite(v) && v >= 1 ? v : 1;
+  }
+
+  function getMaxPlotDim() {
+    var v = Number(DSTFarm.MAX_PLOT_DIM);
+    return isFinite(v) && v >= 1 ? v : 15;
+  }
+
+  function getDefaultPlotSizes() {
+    if (Array.isArray(DSTFarm.DEFAULT_PLOT_SIZES) && DSTFarm.DEFAULT_PLOT_SIZES.length > 0) {
+      return DSTFarm.DEFAULT_PLOT_SIZES.slice();
+    }
+    if (Array.isArray(DSTFarm.PLOT_ORDER) && DSTFarm.PLOT_ORDER.length > 0) {
+      return DSTFarm.PLOT_ORDER.slice();
+    }
+    return [];
+  }
+
+  function isBuiltInPlotSize(plotId) {
+    if (typeof DSTFarm.isBuiltInPlotSize === 'function') {
+      return Boolean(DSTFarm.isBuiltInPlotSize(plotId));
+    }
+    return getDefaultPlotSizes().indexOf(plotId) !== -1;
+  }
+
+  function formatTileCountLabel(tileCount) {
+    if (typeof DSTFarm.formatTileCountLabel === 'function') {
+      return DSTFarm.formatTileCountLabel(tileCount);
+    }
+    var count = Number(tileCount) || 0;
+    return count + ' ' + (count === 1 ? 'Tile' : 'Tiles');
+  }
+
+  function getSpecSafe(plotId) {
+    if (typeof DSTFarm.getPlotSpec === 'function') {
+      return DSTFarm.getPlotSpec(plotId) || null;
+    }
+    return null;
+  }
+
+  function getEnabledPlotSizes() {
+    if (Array.isArray(state.enabledPlotSizes) && state.enabledPlotSizes.length > 0) {
+      return state.enabledPlotSizes;
+    }
+    return getDefaultPlotSizes();
+  }
+
+  function arraysEqual(a, b) {
+    var listA = Array.isArray(a) ? a : [];
+    var listB = Array.isArray(b) ? b : [];
+    if (listA.length !== listB.length) return false;
+    for (var i = 0; i < listA.length; i++) {
+      if (listA[i] !== listB[i]) return false;
+    }
+    return true;
+  }
+
+  function sortPlotIds(ids) {
+    if (typeof DSTFarm.sortPlotIds === 'function') {
+      return DSTFarm.sortPlotIds(ids);
+    }
+    return Array.isArray(ids) ? ids.slice() : [];
+  }
+
+  function normalizePlotSizeConfig(customList, enabledList) {
+    if (typeof DSTFarm.normalizePlotSizeConfig === 'function') {
+      return DSTFarm.normalizePlotSizeConfig(customList, enabledList);
+    }
+    return {
+      customPlotSizes: Array.isArray(customList) ? customList.slice() : [],
+      enabledPlotSizes: Array.isArray(enabledList) && enabledList.length > 0
+        ? enabledList.slice()
+        : getDefaultPlotSizes()
+    };
+  }
+
+  function getAllPlotOptions() {
+    return sortPlotIds(getDefaultPlotSizes().concat(state.customPlotSizes || []));
+  }
+
+  function loadPersistedTileConfig() {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) {
+        return null;
+      }
+      var raw = window.localStorage.getItem(TILE_SIZES_STORAGE_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return null;
+      return normalizePlotSizeConfig(parsed.customPlotSizes, parsed.enabledPlotSizes);
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function savePersistedTileConfig(customSizes, enabledSizes) {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) {
+        return;
+      }
+      window.localStorage.setItem(
+        TILE_SIZES_STORAGE_KEY,
+        JSON.stringify({
+          customPlotSizes: customSizes || [],
+          enabledPlotSizes: Array.isArray(enabledSizes) && enabledSizes.length > 0
+            ? enabledSizes
+            : getDefaultPlotSizes()
+        })
+      );
+    } catch (_err) {
+      // Ignore storage errors (private mode / restricted file:// origin)
+    }
+  }
 
   /**
    * Shallow-plus-map clone of application state to avoid external mutation.
    * @param {Object} src
    * @returns {Object}
    */
+  function getSelectedCompPlotList(filterVal) {
+    if (Array.isArray(filterVal)) {
+      return filterVal.filter(function (id) { return id && id !== 'all'; });
+    }
+    if (typeof filterVal === 'string' && filterVal !== 'all' && filterVal.trim() !== '') {
+      return [filterVal.trim()];
+    }
+    return [];
+  }
+
+  function normalizeCompPlotFilter(raw, enabledSizes) {
+    var allowed = Array.isArray(enabledSizes) ? enabledSizes : getEnabledPlotSizes();
+    var list = getSelectedCompPlotList(raw);
+    var seen = {};
+    var kept = [];
+    for (var i = 0; i < list.length; i++) {
+      var id = list[i];
+      if (!seen[id] && allowed.indexOf(id) !== -1) {
+        seen[id] = true;
+        kept.push(id);
+      }
+    }
+    kept = sortPlotIds(kept);
+    if (kept.length === 0) {
+      return 'all';
+    }
+    return kept.length === 1 ? kept[0] : kept;
+  }
+
+  function compPlotFilterEquals(a, b) {
+    return arraysEqual(getSelectedCompPlotList(a), getSelectedCompPlotList(b));
+  }
+
+  function isCompPlotBtnActive(btnId, filterVal) {
+    var selected = getSelectedCompPlotList(filterVal);
+    if (btnId === 'all') {
+      return selected.length === 0;
+    }
+    return selected.indexOf(btnId) !== -1;
+  }
+
   function cloneState(src) {
+    var pf = Array.isArray(src.companionPlotFilter)
+      ? src.companionPlotFilter.slice()
+      : (src.companionPlotFilter || 'all');
     return {
       season: src.season,
       focusCropId: src.focusCropId,
@@ -47,9 +217,13 @@
       selectedPairingId: src.selectedPairingId,
       equivalentOverrides: Object.assign({}, src.equivalentOverrides || {}),
       layoutVariantOverrides: Object.assign({}, src.layoutVariantOverrides || {}),
-      companionPlotFilter: src.companionPlotFilter,
+      companionPlotFilter: pf,
       seedCount: src.seedCount === undefined ? null : src.seedCount,
-      companionMode: src.companionMode === 'both' ? 'both' : 'giant'
+      companionMode: src.companionMode === 'both' ? 'both' : 'giant',
+      customPlotSizes: Array.isArray(src.customPlotSizes) ? src.customPlotSizes.slice() : [],
+      enabledPlotSizes: Array.isArray(src.enabledPlotSizes) && src.enabledPlotSizes.length > 0
+        ? src.enabledPlotSizes.slice()
+        : getDefaultPlotSizes()
     };
   }
 
@@ -217,8 +391,18 @@
     if (p.companionMode !== undefined) {
       next.companionMode = p.companionMode === 'both' ? 'both' : 'giant';
     }
-    if (p.companionPlotFilter !== undefined && VALID_COMP_PLOTS[p.companionPlotFilter]) {
-      next.companionPlotFilter = p.companionPlotFilter;
+    if (p.customPlotSizes !== undefined || p.enabledPlotSizes !== undefined) {
+      var normalizedPlots = normalizePlotSizeConfig(
+        p.customPlotSizes !== undefined ? p.customPlotSizes : next.customPlotSizes,
+        p.enabledPlotSizes !== undefined ? p.enabledPlotSizes : next.enabledPlotSizes
+      );
+      next.customPlotSizes = normalizedPlots.customPlotSizes;
+      next.enabledPlotSizes = normalizedPlots.enabledPlotSizes;
+    }
+    if (p.companionPlotFilter !== undefined) {
+      next.companionPlotFilter = normalizeCompPlotFilter(p.companionPlotFilter, next.enabledPlotSizes);
+    } else {
+      next.companionPlotFilter = normalizeCompPlotFilter(next.companionPlotFilter, next.enabledPlotSizes);
     }
     if (p.equivalentOverrides !== undefined && p.equivalentOverrides && typeof p.equivalentOverrides === 'object') {
       next.equivalentOverrides = Object.assign({}, p.equivalentOverrides);
@@ -1080,16 +1264,23 @@
       });
 
       var plots = solverResult.plots || {};
-      var allPlotsUnavailable =
-        (!plots['1x1'] || !plots['1x1'].available) &&
-        (!plots['1x2'] || !plots['1x2'].available) &&
-        (!plots['2x2'] || !plots['2x2'].available);
+      var enabledSizes = getEnabledPlotSizes();
+      var allPlotsUnavailable = enabledSizes.length > 0;
+      var anySeedBlock = false;
+      for (var apIdx = 0; apIdx < enabledSizes.length; apIdx++) {
+        var apSize = enabledSizes[apIdx];
+        if (plots[apSize] && plots[apSize].available) {
+          allPlotsUnavailable = false;
+          break;
+        }
+        if (plots[apSize] && plots[apSize].seedBlock) {
+          anySeedBlock = true;
+        }
+      }
       var blockedBySeeds = Boolean(
         allPlotsUnavailable &&
         state.seedCount !== null &&
-        ((plots['1x1'] && plots['1x1'].seedBlock) ||
-          (plots['1x2'] && plots['1x2'].seedBlock) ||
-          (plots['2x2'] && plots['2x2'].seedBlock))
+        anySeedBlock
       );
       var blockedByClassic3x3 = Boolean(
         allPlotsUnavailable &&
@@ -1130,7 +1321,7 @@
   }
 
   /* =========================================================================
-   * Simultaneous 3-Plot Stage (1×1, 1×2, 2×2)
+   * Simultaneous Plot Comparison Stage (configurable tile sizes)
    * ========================================================================= */
 
   function renderVariantSwitcherHtml(evalData, plotSize) {
@@ -1278,7 +1469,7 @@
         '<span class="legend-qty num-tabular">' + qty + '×</span>' +
         '<span class="legend-names">' +
         '<span class="legend-pt"><span class="legend-pt-name">' + esc(displayName) + '</span>' +
-        (ra.isFocus ? '<span class="legend-focus-tag">Focus</span>' : '') +
+        (ra.isFocus ? '<span class="legend-focus-tag" role="img" aria-label="Focus crop" title="Focus crop"></span>' : '') +
         '</span>' +
         (perTile !== undefined ? '<span class="legend-en">' + perTile + '/tile</span>' : '') +
         '</span>' +
@@ -1295,7 +1486,7 @@
 
   function renderAvailablePlotCardHtml(evalData, plotSize, isWinner) {
     var GR = DSTFarm.GridRenderer;
-    var spec = (DSTFarm.PLOT_SPECS && DSTFarm.PLOT_SPECS[plotSize]) || { label: plotSize, tileCount: 1 };
+    var spec = getSpecSafe(plotSize) || { label: plotSize, tileCount: 1 };
     var layout = evalData.layout || {};
     var pairing = evalData.pairing || {};
     var focusCrop = DSTFarm.CROPS[state.focusCropId] || { namePt: state.focusCropId, shortPt: state.focusCropId };
@@ -1312,10 +1503,19 @@
     var avgFocusSeeds = evalData.avgHarvestSeeds !== undefined ? evalData.avgHarvestSeeds : evalData.focusGiants * 2.25;
     var avgTotalCrops = evalData.totalAvgCrops !== undefined ? evalData.totalAvgCrops : evalData.totalGiants * 2.75;
 
+    var zoomBtnHtml =
+      '<button type="button" class="btn-icon-zoom" data-action="zoom-plot" data-plot="' + esc(plotSize) + '"' +
+      ' aria-label="Zoom ' + esc(spec.label) + ' layout" title="Zoom layout">' +
+      '<i data-lucide="zoom-in" aria-hidden="true"></i>' +
+      '</button>';
+
     return (
       '<header class="plot-card-header">' +
       '<div class="plot-title-group">' +
-      '<h3 class="plot-size-title">' + spec.tileCount + ' ' + (spec.tileCount === 1 ? 'Tile' : 'Tiles') + '</h3>' +
+      '<div class="plot-title-row">' +
+      '<h3 class="plot-size-title">' + esc(formatTileCountLabel(spec.tileCount)) + '</h3>' +
+      zoomBtnHtml +
+      '</div>' +
       '<span class="plot-density-meta num-tabular">' +
       esc(spec.label) + ' • ' + layout.plantsPerTile + ' mounds/tile' +
       '</span>' +
@@ -1357,7 +1557,7 @@
 
   function renderUnavailablePlotCardHtml(evalData, plotSize) {
     var GR = DSTFarm.GridRenderer;
-    var spec = (DSTFarm.PLOT_SPECS && DSTFarm.PLOT_SPECS[plotSize]) || { label: plotSize, tileCount: 1 };
+    var spec = getSpecSafe(plotSize) || { label: plotSize, tileCount: 1 };
     var reason =
       (evalData && evalData.unavailableReason) ||
       'No compatible zero-fertilizer combination fits this tile size with the current filters.';
@@ -1376,7 +1576,7 @@
     return (
       '<header class="plot-card-header">' +
       '<div class="plot-title-group">' +
-      '<h3 class="plot-size-title">' + spec.tileCount + ' ' + (spec.tileCount === 1 ? 'Tile' : 'Tiles') + '</h3>' +
+      '<h3 class="plot-size-title">' + esc(formatTileCountLabel(spec.tileCount)) + '</h3>' +
       '<span class="plot-density-meta num-tabular">' + esc(spec.label) + '</span>' +
       '</div>' +
       '</header>' +
@@ -1397,15 +1597,14 @@
 
   function renderEmptyPlotCardHtml(plotSize) {
     var GR = DSTFarm.GridRenderer;
-    var spec = (DSTFarm.PLOT_SPECS && DSTFarm.PLOT_SPECS[plotSize]) || { label: plotSize, tileCount: 1 };
+    var spec = getSpecSafe(plotSize) || { label: plotSize, tileCount: 1 };
 
     return (
       '<header class="plot-card-header">' +
       '<div class="plot-title-group">' +
-      '<h3 class="plot-size-title">' + spec.tileCount + ' ' + (spec.tileCount === 1 ? 'Tile' : 'Tiles') + '</h3>' +
+      '<h3 class="plot-size-title">' + esc(formatTileCountLabel(spec.tileCount)) + '</h3>' +
       '<span class="plot-density-meta num-tabular">' + esc(spec.label) + '</span>' +
       '</div>' +
-      '<span class="status-badge is-empty"><i data-lucide="sprout" aria-hidden="true"></i><span>SELECT CROP</span></span>' +
       '</header>' +
 
       '<div class="empty-plot-content">' +
@@ -1416,8 +1615,63 @@
     );
   }
 
+  function syncPlotCardContainers(plotOrder) {
+    var plotsGrid = document.getElementById('plots-grid');
+    if (!plotsGrid) {
+      return;
+    }
+    if (plotsGrid.dataset) {
+      plotsGrid.dataset.plotCount = String(plotOrder.length);
+    }
+    if (typeof plotsGrid.querySelectorAll !== 'function' || typeof document.createElement !== 'function' || typeof plotsGrid.appendChild !== 'function') {
+      return;
+    }
+
+    var existingCards = plotsGrid.querySelectorAll('.plot-card[data-plot]');
+    var existingBySize = {};
+    for (var i = 0; i < existingCards.length; i++) {
+      var card = existingCards[i];
+      var key = card.getAttribute('data-plot');
+      if (key) {
+        existingBySize[key] = card;
+      }
+    }
+
+    var keepMap = {};
+    for (var k = 0; k < plotOrder.length; k++) {
+      keepMap[plotOrder[k]] = true;
+    }
+
+    for (var r = 0; r < existingCards.length; r++) {
+      var oldCard = existingCards[r];
+      var oldKey = oldCard.getAttribute('data-plot');
+      if (!keepMap[oldKey] && typeof oldCard.remove === 'function') {
+        oldCard.remove();
+      }
+    }
+
+    for (var j = 0; j < plotOrder.length; j++) {
+      var ps = plotOrder[j];
+      var spec = getSpecSafe(ps);
+      var node = existingBySize[ps];
+      if (!node) {
+        node = document.createElement('article');
+        node.id = 'plot-card-' + ps;
+        node.className = 'plot-card';
+        node.setAttribute('data-plot', ps);
+        node.setAttribute(
+          'aria-label',
+          spec ? (spec.rows + ' by ' + spec.cols + ' tile design') : (ps + ' tile design')
+        );
+      }
+      plotsGrid.appendChild(node);
+    }
+  }
+
   function renderPlotsStage(solverResult) {
-    var plotOrder = Array.isArray(DSTFarm.PLOT_ORDER) ? DSTFarm.PLOT_ORDER : ['1x1', '1x2', '2x2'];
+    var plotOrder = getEnabledPlotSizes();
+
+    syncPlotCardContainers(plotOrder);
 
     if (!state.focusCropId || !state.season || !solverResult) {
       for (var ei = 0; ei < plotOrder.length; ei++) {
@@ -1469,7 +1723,7 @@
     }
     for (var i = 0; i < buttons.length; i++) {
       var btn = buttons[i];
-      var isAct = btn.getAttribute('data-comp-plot') === state.companionPlotFilter;
+      var isAct = isCompPlotBtnActive(btn.getAttribute('data-comp-plot'), state.companionPlotFilter);
       btn.classList.toggle('is-active', isAct);
       btn.setAttribute('aria-pressed', isAct ? 'true' : 'false');
     }
@@ -1499,21 +1753,23 @@
     if (!filtersEl) {
       return;
     }
-    if (companionFiltersBuilt && syncCompanionPlotFilterButtons()) {
+    var enabledSizes = getEnabledPlotSizes();
+    var nextKey = enabledSizes.join(',');
+    if (companionFiltersBuilt && companionFiltersKey === nextKey && syncCompanionPlotFilterButtons()) {
       return;
     }
 
-    var plotFilters = [
-      { id: 'all', label: 'All tiles' },
-      { id: '1x1', label: '1×1' },
-      { id: '1x2', label: '1×2' },
-      { id: '2x2', label: '2×2' }
-    ];
+    var plotFilters = [];
+    for (var psIdx = 0; psIdx < enabledSizes.length; psIdx++) {
+      var psId = enabledSizes[psIdx];
+      var psSpec = getSpecSafe(psId);
+      plotFilters.push({ id: psId, label: psSpec ? psSpec.label : psId });
+    }
 
     var plotBtnsHtml = '';
     for (var i = 0; i < plotFilters.length; i++) {
       var pf = plotFilters[i];
-      var isAct = state.companionPlotFilter === pf.id;
+      var isAct = isCompPlotBtnActive(pf.id, state.companionPlotFilter);
       plotBtnsHtml +=
         '<button type="button"' +
         ' class="comp-filter-btn' + (isAct ? ' is-active' : '') + '"' +
@@ -1529,6 +1785,7 @@
       plotBtnsHtml +
       '</div>';
     companionFiltersBuilt = true;
+    companionFiltersKey = nextKey;
   }
 
   function renderCompanionsSection(companionResult) {
@@ -1557,15 +1814,21 @@
     var hiddenBy3x3 = (companionResult && Number(companionResult.hiddenBy3x3Count)) || 0;
     var hiddenBySeeds = (companionResult && Number(companionResult.hiddenBySeedsCount)) || 0;
 
-    // Idempotent client-side sub-filter guard (works seamlessly with engine-side filtering)
+    // Idempotent client-side union (OR) sub-filter guard (matches engine-side filtering)
+    var selectedPlotFilters = getSelectedCompPlotList(state.companionPlotFilter);
     var filtered = [];
     for (var i = 0; i < rawVisible.length; i++) {
       var item = rawVisible[i];
       if (!item || !item.pairing) continue;
-      if (state.companionPlotFilter !== 'all') {
-        if (!item.compatiblePlots || !item.compatiblePlots[state.companionPlotFilter]) {
-          continue;
+      if (selectedPlotFilters.length > 0) {
+        var matchesAny = false;
+        for (var sf = 0; sf < selectedPlotFilters.length; sf++) {
+          if (item.compatiblePlots && item.compatiblePlots[selectedPlotFilters[sf]]) {
+            matchesAny = true;
+            break;
+          }
         }
+        if (!matchesAny) continue;
       }
       filtered.push(item);
     }
@@ -1658,8 +1921,7 @@
 
     var GR = DSTFarm.GridRenderer;
     var cropsMap = DSTFarm.CROPS || {};
-    var plotOrder = Array.isArray(DSTFarm.PLOT_ORDER) ? DSTFarm.PLOT_ORDER : ['1x1', '1x2', '2x2'];
-    var plotSpecs = DSTFarm.PLOT_SPECS || {};
+    var plotOrder = getEnabledPlotSizes();
     var cardsHtml = '';
 
     for (var idx = 0; idx < filtered.length; idx++) {
@@ -1674,7 +1936,8 @@
       for (var pIdx = 0; pIdx < plotOrder.length; pIdx++) {
         var pId = plotOrder[pIdx];
         var ok = Boolean(compat[pId]);
-        var pLabel = plotSpecs[pId] ? plotSpecs[pId].label : pId;
+        var pSpec = getSpecSafe(pId);
+        var pLabel = pSpec ? pSpec.label : pId;
         compatTagsHtml +=
           '<span class="plot-compat-tag ' + (ok ? 'is-ok' : 'is-no') + '">' +
           esc(pLabel) +
@@ -1760,11 +2023,11 @@
 
     var msg = (seasonObj ? seasonObj.nameEn : state.season) + ', ' + (focusCrop ? focusCrop.nameEn : state.focusCropId) + ': ';
     if (winnerEval && winnerEval.available) {
-      var spec = DSTFarm.PLOT_SPECS && DSTFarm.PLOT_SPECS[winnerSize] ? DSTFarm.PLOT_SPECS[winnerSize] : null;
+      var spec = getSpecSafe(winnerSize);
       var tileCount = spec ? spec.tileCount : 1;
       var specLabel = spec ? spec.label : winnerSize;
       msg +=
-        'best design on ' + tileCount + ' ' + (tileCount === 1 ? 'Tile' : 'Tiles') + ' (' + specLabel + ') with ' +
+        'best design on ' + formatTileCountLabel(tileCount) + ' (' + specLabel + ') with ' +
         winnerEval.focusGiants + ' giant ' + (focusCrop ? focusCrop.nameEn : '') +
         ' and ' + winnerEval.totalGiants + ' total giants.';
     } else {
@@ -1887,11 +2150,14 @@
     var pairingChanged = isInitial || prev.selectedPairingId !== state.selectedPairingId;
     var equivChanged = isInitial || !shallowMapsEqual(prev.equivalentOverrides, state.equivalentOverrides);
     var variantChanged = isInitial || !shallowMapsEqual(prev.layoutVariantOverrides, state.layoutVariantOverrides);
-    var compFilterChanged = isInitial || prev.companionPlotFilter !== state.companionPlotFilter;
+    var compFilterChanged = isInitial || !compPlotFilterEquals(prev.companionPlotFilter, state.companionPlotFilter);
+    var plotSizesChanged = isInitial || !arraysEqual(prev.enabledPlotSizes, state.enabledPlotSizes);
+    var customSizesChanged = isInitial || !arraysEqual(prev.customPlotSizes, state.customPlotSizes);
+    var anyPlotConfigChanged = plotSizesChanged || customSizesChanged;
 
     var needToolbar = isInitial || cropChanged || rankChanged || densityChanged || seedChanged || compModeChanged;
-    var needPlots = isInitial || cropChanged || seasonChanged || rankChanged || densityChanged || seedChanged || compModeChanged || pairingChanged || equivChanged || variantChanged;
-    var needCompanionsFull = isInitial || cropChanged || seasonChanged || rankChanged || densityChanged || seedChanged || compModeChanged || equivChanged || compFilterChanged;
+    var needPlots = isInitial || cropChanged || seasonChanged || rankChanged || densityChanged || seedChanged || compModeChanged || pairingChanged || equivChanged || variantChanged || anyPlotConfigChanged;
+    var needCompanionsFull = isInitial || cropChanged || seasonChanged || rankChanged || densityChanged || seedChanged || compModeChanged || equivChanged || compFilterChanged || anyPlotConfigChanged;
     var needCompanionsSelectionOnly = !needCompanionsFull && pairingChanged;
 
     var focusDesc = (needPlots || needCompanionsFull) ? captureFocusDescriptor() : null;
@@ -1910,17 +2176,28 @@
       renderToolbar();
     }
 
+    if (anyPlotConfigChanged) {
+      companionFiltersBuilt = false;
+      companionFiltersKey = '';
+      companionCardsBuilt = false;
+      renderTileSettingsList();
+      var tileOptsEl = document.getElementById('tile-options-list');
+      if (tileOptsEl) changedRoots.push(tileOptsEl);
+    }
+
     if (!state.focusCropId || !state.season) {
+      lastSolverResult = null;
+      if (zoomPlotSize) closePlotZoomModal(true);
       var plotsGridEmpty = document.getElementById('plots-grid');
       var compSectionEmpty = document.getElementById('companions-section');
-      if (isInitial || lastPlotsEmpty !== true) {
+      if (isInitial || lastPlotsEmpty !== true || anyPlotConfigChanged) {
         if (!delegatedTippyActive && plotsGridEmpty) destroyTippiesIn(plotsGridEmpty);
         renderPreviewBanner(null);
         renderPlotsStage(null);
         if (plotsGridEmpty) changedRoots.push(plotsGridEmpty);
         lastPlotsEmpty = true;
       }
-      if (isInitial || lastCompanionsEmpty !== true || compFilterChanged) {
+      if (isInitial || lastCompanionsEmpty !== true || compFilterChanged || anyPlotConfigChanged) {
         renderCompanionsSection(null);
         if (compSectionEmpty) changedRoots.push(compSectionEmpty);
         companionCardsBuilt = false;
@@ -1952,14 +2229,26 @@
         equivalentOverrides: state.equivalentOverrides,
         layoutVariantOverrides: state.layoutVariantOverrides,
         seedCount: opts.seedCount,
-        companionMode: opts.companionMode
+        companionMode: opts.companionMode,
+        plotSizes: state.enabledPlotSizes
       });
 
+      lastSolverResult = solverResult;
       if (!delegatedTippyActive && plotsGrid) destroyTippiesIn(plotsGrid);
       renderPreviewBanner(solverResult);
       renderPlotsStage(solverResult);
       if (plotsGrid) changedRoots.push(plotsGrid);
       lastPlotsEmpty = false;
+      if (zoomPlotSize) {
+        var zoomEval = solverResult && solverResult.plots ? solverResult.plots[zoomPlotSize] : null;
+        if (zoomEval && zoomEval.available) {
+          renderPlotZoomModalContent();
+          var zoomModalEl = document.getElementById('plot-zoom-modal');
+          if (zoomModalEl) changedRoots.push(zoomModalEl);
+        } else {
+          closePlotZoomModal(true);
+        }
+      }
     }
 
     if (needCompanionsFull || lastCompanionsEmpty !== false) {
@@ -1972,7 +2261,8 @@
         equivalentOverrides: state.equivalentOverrides,
         companionPlotFilter: state.companionPlotFilter,
         seedCount: opts.seedCount,
-        companionMode: opts.companionMode
+        companionMode: opts.companionMode,
+        plotSizes: state.enabledPlotSizes
       });
 
       var compNotice = document.getElementById('companions-hidden-notice');
@@ -1993,7 +2283,8 @@
           equivalentOverrides: state.equivalentOverrides,
           companionPlotFilter: state.companionPlotFilter,
           seedCount: opts.seedCount,
-          companionMode: opts.companionMode
+          companionMode: opts.companionMode,
+          plotSizes: state.enabledPlotSizes
         });
         renderCompanionsSection(selCompResult);
         var selCompList = document.getElementById('companions-list');
@@ -2029,11 +2320,13 @@
       } else {
         delete board.dataset.highlightRole;
       }
-      var mounds = board.querySelectorAll('.plot-mound');
-      for (var i = 0; i < mounds.length; i++) {
-        var m = mounds[i];
-        var isMatch = Boolean(role && m.dataset.role === role);
-        m.classList.toggle('is-role-highlighted', isMatch);
+      if (!board.classList.contains('is-mega-grid')) {
+        var mounds = board.querySelectorAll('.plot-mound');
+        for (var i = 0; i < mounds.length; i++) {
+          var m = mounds[i];
+          var isMatch = Boolean(role && m.dataset.role === role);
+          m.classList.toggle('is-role-highlighted', isMatch);
+        }
       }
     }
 
@@ -2044,19 +2337,18 @@
     }
   }
 
-  function bindPlotHighlightEvents() {
-    var plotsGrid = document.getElementById('plots-grid');
-    if (!plotsGrid) {
+  function attachHighlightScope(rootEl, containerSelector) {
+    if (!rootEl || typeof rootEl.addEventListener !== 'function') {
       return;
     }
 
-    plotsGrid.addEventListener('mouseover', function (e) {
+    rootEl.addEventListener('mouseover', function (e) {
       var row = e.target.closest('.legend-row[data-role]');
       if (row) {
         if (e.relatedTarget && row.contains(e.relatedTarget)) {
           return;
         }
-        setPlotRoleHighlight(row.closest('.plot-card'), row.dataset.role);
+        setPlotRoleHighlight(row.closest(containerSelector), row.dataset.role);
         return;
       }
       var mound = e.target.closest('.plot-mound[data-role]');
@@ -2064,17 +2356,17 @@
         if (e.relatedTarget && mound.contains(e.relatedTarget)) {
           return;
         }
-        setPlotRoleHighlight(mound.closest('.plot-card'), mound.dataset.role);
+        setPlotRoleHighlight(mound.closest(containerSelector), mound.dataset.role);
       }
     });
 
-    plotsGrid.addEventListener('mouseout', function (e) {
+    rootEl.addEventListener('mouseout', function (e) {
       var row = e.target.closest('.legend-row[data-role]');
       if (row) {
         if (e.relatedTarget && row.contains(e.relatedTarget)) {
           return;
         }
-        setPlotRoleHighlight(row.closest('.plot-card'), null);
+        setPlotRoleHighlight(row.closest(containerSelector), null);
         return;
       }
       var mound = e.target.closest('.plot-mound[data-role]');
@@ -2082,29 +2374,29 @@
         if (e.relatedTarget && mound.contains(e.relatedTarget)) {
           return;
         }
-        setPlotRoleHighlight(mound.closest('.plot-card'), null);
+        setPlotRoleHighlight(mound.closest(containerSelector), null);
       }
     });
 
-    plotsGrid.addEventListener('focusin', function (e) {
+    rootEl.addEventListener('focusin', function (e) {
       var row = e.target.closest('.legend-row[data-role]');
       if (row) {
-        setPlotRoleHighlight(row.closest('.plot-card'), row.dataset.role);
+        setPlotRoleHighlight(row.closest(containerSelector), row.dataset.role);
         return;
       }
       var mound = e.target.closest('.plot-mound[data-role]');
       if (mound) {
-        setPlotRoleHighlight(mound.closest('.plot-card'), mound.dataset.role);
+        setPlotRoleHighlight(mound.closest(containerSelector), mound.dataset.role);
       }
     });
 
-    plotsGrid.addEventListener('focusout', function (e) {
+    rootEl.addEventListener('focusout', function (e) {
       var row = e.target.closest('.legend-row[data-role]');
       if (row) {
         if (e.relatedTarget && row.contains(e.relatedTarget)) {
           return;
         }
-        setPlotRoleHighlight(row.closest('.plot-card'), null);
+        setPlotRoleHighlight(row.closest(containerSelector), null);
         return;
       }
       var mound = e.target.closest('.plot-mound[data-role]');
@@ -2112,9 +2404,64 @@
         if (e.relatedTarget && mound.contains(e.relatedTarget)) {
           return;
         }
-        setPlotRoleHighlight(mound.closest('.plot-card'), null);
+        setPlotRoleHighlight(mound.closest(containerSelector), null);
       }
     });
+  }
+
+  function bindZoomPanEvents() {
+    var scrollEl = typeof document.querySelector === 'function'
+      ? document.querySelector('.plot-zoom-stage-scroll')
+      : null;
+    if (!scrollEl || typeof scrollEl.addEventListener !== 'function') {
+      return;
+    }
+
+    var isPanning = false;
+    var startX = 0;
+    var startY = 0;
+    var startScrollLeft = 0;
+    var startScrollTop = 0;
+
+    function stopPan() {
+      if (!isPanning) return;
+      isPanning = false;
+      scrollEl.classList.remove('is-panning');
+    }
+
+    scrollEl.addEventListener('mousedown', function (e) {
+      if (e.button !== 1) return;
+      e.preventDefault();
+      isPanning = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      startScrollLeft = scrollEl.scrollLeft;
+      startScrollTop = scrollEl.scrollTop;
+      scrollEl.classList.add('is-panning');
+    });
+
+    scrollEl.addEventListener('auxclick', function (e) {
+      if (e.button === 1) {
+        e.preventDefault();
+      }
+    });
+
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('mousemove', function (e) {
+        if (!isPanning) return;
+        e.preventDefault();
+        scrollEl.scrollLeft = startScrollLeft - (e.clientX - startX);
+        scrollEl.scrollTop = startScrollTop - (e.clientY - startY);
+      });
+      window.addEventListener('mouseup', stopPan);
+      window.addEventListener('blur', stopPan);
+    }
+  }
+
+  function bindPlotHighlightEvents() {
+    attachHighlightScope(document.getElementById('plots-grid'), '.plot-card');
+    attachHighlightScope(document.getElementById('plot-zoom-modal'), '.plot-zoom-dialog');
+    bindZoomPanEvents();
   }
 
   /* =========================================================================
@@ -2132,12 +2479,145 @@
     scrollIntoViewSmooth(plotsSection, true);
   }
 
+  function syncBodyModalClass() {
+    var rulesModal = document.getElementById('rules-modal');
+    var tileModal = document.getElementById('tile-settings-modal');
+    var zoomModal = document.getElementById('plot-zoom-modal');
+    var anyOpen = Boolean(
+      (rulesModal && !rulesModal.hidden) ||
+      (tileModal && !tileModal.hidden) ||
+      (zoomModal && !zoomModal.hidden)
+    );
+    document.body.classList.toggle('has-modal-open', anyOpen);
+  }
+
+  function computeZoomBaseWidthPx(spec) {
+    var cols = (spec && Number(spec.cols)) || 1;
+    var rows = (spec && Number(spec.rows)) || 1;
+    var targetH = 560;
+    if (cols === rows) {
+      return cols >= 6 ? 640 : 540;
+    }
+    if (cols > rows) {
+      return Math.min(1040, Math.round((targetH * cols) / rows));
+    }
+    return Math.max(260, Math.round((targetH * cols) / rows));
+  }
+
+  function applyZoomScale() {
+    var stageEl = document.getElementById('plot-zoom-stage');
+    var levelEl = document.getElementById('btn-plot-zoom-reset');
+    var outBtn = document.getElementById('btn-plot-zoom-out');
+    var inBtn = document.getElementById('btn-plot-zoom-in');
+    var spec = zoomPlotSize ? getSpecSafe(zoomPlotSize) : null;
+    if (stageEl && stageEl.style && spec) {
+      var px = Math.round(computeZoomBaseWidthPx(spec) * zoomScale);
+      stageEl.style.width = px + 'px';
+    }
+    if (levelEl) {
+      levelEl.textContent = Math.round(zoomScale * 100) + '%';
+    }
+    if (outBtn) {
+      outBtn.disabled = zoomScale <= ZOOM_STEPS[0];
+    }
+    if (inBtn) {
+      inBtn.disabled = zoomScale >= ZOOM_STEPS[ZOOM_STEPS.length - 1];
+    }
+  }
+
+  function stepPlotZoom(delta) {
+    var idx = ZOOM_STEPS.indexOf(zoomScale);
+    if (idx === -1) {
+      idx = ZOOM_STEPS.indexOf(1);
+    }
+    var nextIdx = Math.max(0, Math.min(ZOOM_STEPS.length - 1, idx + delta));
+    zoomScale = ZOOM_STEPS[nextIdx];
+    applyZoomScale();
+  }
+
+  function renderPlotZoomModalContent() {
+    if (!zoomPlotSize || !lastSolverResult || !lastSolverResult.plots) return false;
+    var evalData = lastSolverResult.plots[zoomPlotSize];
+    if (!evalData || !evalData.available) return false;
+
+    var GR = DSTFarm.GridRenderer;
+    var spec = getSpecSafe(zoomPlotSize) || { label: zoomPlotSize, tileCount: 1, cols: 1, rows: 1 };
+
+    var titleTextEl = document.getElementById('plot-zoom-title-text');
+    var subtitleEl = document.getElementById('plot-zoom-subtitle');
+    var stageEl = document.getElementById('plot-zoom-stage');
+    var legendEl = document.getElementById('plot-zoom-legend');
+
+    if (titleTextEl) {
+      titleTextEl.textContent = formatTileCountLabel(spec.tileCount);
+    }
+    if (subtitleEl) {
+      subtitleEl.textContent = spec.label;
+    }
+    if (stageEl) {
+      stageEl.innerHTML = GR.renderTopViewPlotHtml(evalData, { iconStyle: 'auto', zoomed: true });
+    }
+    if (legendEl) {
+      legendEl.innerHTML = renderPlotLegendHtml(evalData, zoomPlotSize);
+    }
+    applyZoomScale();
+    return true;
+  }
+
+  function openPlotZoomModal(plotSize) {
+    var modal = document.getElementById('plot-zoom-modal');
+    if (!modal || !plotSize || !lastSolverResult || !lastSolverResult.plots) return;
+    var evalData = lastSolverResult.plots[plotSize];
+    if (!evalData || !evalData.available) return;
+
+    hideActiveTippies();
+    zoomPlotSize = plotSize;
+    zoomScale = 1;
+    if (!renderPlotZoomModalContent()) {
+      zoomPlotSize = null;
+      return;
+    }
+
+    modal.hidden = false;
+    modal.classList.remove('is-hidden');
+    syncBodyModalClass();
+    hydrateChrome(modal);
+
+    var closeBtn = document.getElementById('btn-close-plot-zoom');
+    if (closeBtn && typeof closeBtn.focus === 'function') {
+      closeBtn.focus();
+    }
+  }
+
+  function closePlotZoomModal(skipFocusRestore) {
+    var modal = document.getElementById('plot-zoom-modal');
+    var prevPlotSize = zoomPlotSize;
+    zoomPlotSize = null;
+    zoomScale = 1;
+    if (!modal || modal.hidden) return;
+    hideActiveTippies();
+    modal.classList.add('is-hidden');
+    modal.hidden = true;
+    var stageEl = document.getElementById('plot-zoom-stage');
+    var legendEl = document.getElementById('plot-zoom-legend');
+    if (stageEl) stageEl.innerHTML = '';
+    if (legendEl) legendEl.innerHTML = '';
+    syncBodyModalClass();
+
+    if (!skipFocusRestore && prevPlotSize && typeof document.querySelector === 'function') {
+      var triggerBtn = document.querySelector('.btn-icon-zoom[data-plot="' + escapeCssAttrVal(prevPlotSize) + '"]');
+      if (triggerBtn && typeof triggerBtn.focus === 'function') {
+        triggerBtn.focus();
+      }
+    }
+  }
+
   function openRulesModal() {
     var modal = document.getElementById('rules-modal');
     if (!modal) return;
     modal.hidden = false;
     modal.classList.remove('is-hidden');
-    document.body.classList.add('has-modal-open');
+    syncBodyModalClass();
     var closeBtn = document.getElementById('btn-close-guide');
     if (closeBtn && typeof closeBtn.focus === 'function') {
       closeBtn.focus();
@@ -2149,11 +2629,193 @@
     if (!modal || modal.hidden) return;
     modal.classList.add('is-hidden');
     modal.hidden = true;
-    document.body.classList.remove('has-modal-open');
+    syncBodyModalClass();
     var openBtn = document.getElementById('btn-open-guide');
     if (openBtn && typeof openBtn.focus === 'function') {
       openBtn.focus();
     }
+  }
+
+  function setCustomTileError(msg) {
+    var errEl = document.getElementById('tile-custom-error');
+    if (!errEl) return;
+    if (!msg) {
+      errEl.textContent = '';
+      errEl.classList.add('is-hidden');
+    } else {
+      errEl.textContent = msg;
+      errEl.classList.remove('is-hidden');
+    }
+  }
+
+  function updateCustomTilePreview() {
+    var rowsEl = document.getElementById('custom-tile-rows');
+    var colsEl = document.getElementById('custom-tile-cols');
+    var previewEl = document.getElementById('tile-custom-preview');
+    if (!rowsEl || !colsEl || !previewEl) return;
+    var minDim = getMinPlotDim();
+    var maxDim = getMaxPlotDim();
+    var r = parseInt(rowsEl.value, 10);
+    var c = parseInt(colsEl.value, 10);
+    if (!isFinite(r) || !isFinite(c) || r < minDim || r > maxDim || c < minDim || c > maxDim) {
+      previewEl.textContent = minDim + '–' + maxDim + ' × ' + minDim + '–' + maxDim;
+      return;
+    }
+    var count = r * c;
+    previewEl.textContent = r + '×' + c + ' (' + formatTileCountLabel(count) + ')';
+  }
+
+  function renderTileSettingsList() {
+    var listEl = document.getElementById('tile-options-list');
+    if (!listEl) return;
+    var allOptions = getAllPlotOptions();
+    var enabled = getEnabledPlotSizes();
+    var onlyOneLeft = enabled.length <= 1;
+    var html = '';
+
+    for (var i = 0; i < allOptions.length; i++) {
+      var id = allOptions[i];
+      var spec = getSpecSafe(id);
+      if (!spec) continue;
+      var isBuiltIn = isBuiltInPlotSize(id);
+      var isEnabled = enabled.indexOf(id) !== -1;
+      var disableUncheck = isEnabled && onlyOneLeft;
+      var tileLabel = formatTileCountLabel(spec.tileCount);
+
+      html +=
+        '<div class="tile-option-row' + (isEnabled ? ' is-enabled' : '') + '" data-plot-option="' + esc(id) + '">' +
+        '<label class="tile-option-label">' +
+        '<input type="checkbox" class="tile-option-check" data-action="toggle-plot-size" data-plot-id="' + esc(id) + '"' +
+        (isEnabled ? ' checked' : '') +
+        (disableUncheck ? ' disabled title="At least one tile size must stay selected."' : '') +
+        ' />' +
+        '<span>' + esc(spec.label) + '</span>' +
+        '<span class="tile-option-meta">' + esc(tileLabel) + '</span>' +
+        (isBuiltIn ? '' : '<span class="tile-option-tag">Custom</span>') +
+        '</label>' +
+        (isBuiltIn
+          ? ''
+          : '<button type="button" class="tile-option-delete" data-action="delete-custom-plot" data-plot-id="' + esc(id) + '"' +
+            ' aria-label="Remove ' + esc(spec.label) + '" title="Remove ' + esc(spec.label) + '">' +
+            '<i data-lucide="trash-2" aria-hidden="true"></i>' +
+            '</button>') +
+        '</div>';
+    }
+
+    listEl.innerHTML = html;
+  }
+
+  function openTileSettingsModal() {
+    var modal = document.getElementById('tile-settings-modal');
+    if (!modal) return;
+    var rowsEl = document.getElementById('custom-tile-rows');
+    var colsEl = document.getElementById('custom-tile-cols');
+    if (rowsEl) rowsEl.value = String(DEFAULT_CUSTOM_ROWS);
+    if (colsEl) colsEl.value = String(DEFAULT_CUSTOM_COLS);
+    setCustomTileError('');
+    updateCustomTilePreview();
+    renderTileSettingsList();
+    hydrateIcons(modal);
+    modal.hidden = false;
+    modal.classList.remove('is-hidden');
+    syncBodyModalClass();
+    var closeBtn = document.getElementById('btn-close-tile-settings');
+    if (closeBtn && typeof closeBtn.focus === 'function') {
+      closeBtn.focus();
+    }
+  }
+
+  function closeTileSettingsModal() {
+    var modal = document.getElementById('tile-settings-modal');
+    if (!modal || modal.hidden) return;
+    modal.classList.add('is-hidden');
+    modal.hidden = true;
+    syncBodyModalClass();
+    var openBtn = document.getElementById('btn-open-tile-settings');
+    if (openBtn && typeof openBtn.focus === 'function') {
+      openBtn.focus();
+    }
+  }
+
+  function handleTogglePlotSize(plotId, checked) {
+    if (!plotId || !getSpecSafe(plotId)) return;
+    var nextEnabled = state.enabledPlotSizes.slice();
+    var idx = nextEnabled.indexOf(plotId);
+    if (checked && idx === -1) {
+      nextEnabled.push(plotId);
+    } else if (!checked && idx !== -1) {
+      if (nextEnabled.length <= 1) {
+        renderTileSettingsList();
+        return;
+      }
+      nextEnabled.splice(idx, 1);
+    }
+    var normalized = normalizePlotSizeConfig(state.customPlotSizes, nextEnabled);
+    savePersistedTileConfig(normalized.customPlotSizes, normalized.enabledPlotSizes);
+    setState({
+      customPlotSizes: normalized.customPlotSizes,
+      enabledPlotSizes: normalized.enabledPlotSizes
+    });
+  }
+
+  function handleAddCustomTile() {
+    var rowsEl = document.getElementById('custom-tile-rows');
+    var colsEl = document.getElementById('custom-tile-cols');
+    if (!rowsEl || !colsEl) return;
+    var minDim = getMinPlotDim();
+    var maxDim = getMaxPlotDim();
+    var rows = Number(rowsEl.value);
+    var cols = Number(colsEl.value);
+    if (!Number.isInteger(rows) || !Number.isInteger(cols) || rows < minDim || rows > maxDim || cols < minDim || cols > maxDim) {
+      setCustomTileError('Choose whole numbers between ' + minDim + ' and ' + maxDim + ' for rows and columns.');
+      return;
+    }
+    var id = rows + 'x' + cols;
+    var spec = getSpecSafe(id);
+    var allExisting = getAllPlotOptions();
+    if (allExisting.indexOf(id) !== -1) {
+      if (state.enabledPlotSizes.indexOf(id) === -1) {
+        setCustomTileError('');
+        handleTogglePlotSize(id, true);
+      } else {
+        setCustomTileError((spec ? spec.label : id) + ' is already in the list.');
+      }
+      return;
+    }
+    setCustomTileError('');
+    var nextCustom = state.customPlotSizes.concat([id]);
+    var nextEnabled = state.enabledPlotSizes.concat([id]);
+    var normalized = normalizePlotSizeConfig(nextCustom, nextEnabled);
+    savePersistedTileConfig(normalized.customPlotSizes, normalized.enabledPlotSizes);
+    setState({
+      customPlotSizes: normalized.customPlotSizes,
+      enabledPlotSizes: normalized.enabledPlotSizes
+    });
+  }
+
+  function handleDeleteCustomTile(plotId) {
+    if (!plotId || isBuiltInPlotSize(plotId)) return;
+    var nextCustom = state.customPlotSizes.filter(function (id) { return id !== plotId; });
+    var nextEnabled = state.enabledPlotSizes.filter(function (id) { return id !== plotId; });
+    if (nextEnabled.length === 0) {
+      nextEnabled = getDefaultPlotSizes();
+    }
+    var normalized = normalizePlotSizeConfig(nextCustom, nextEnabled);
+    savePersistedTileConfig(normalized.customPlotSizes, normalized.enabledPlotSizes);
+    setState({
+      customPlotSizes: normalized.customPlotSizes,
+      enabledPlotSizes: normalized.enabledPlotSizes
+    });
+  }
+
+  function handleResetTileSizes() {
+    setCustomTileError('');
+    var normalized = normalizePlotSizeConfig([], getDefaultPlotSizes());
+    savePersistedTileConfig(normalized.customPlotSizes, normalized.enabledPlotSizes);
+    setState({
+      customPlotSizes: normalized.customPlotSizes,
+      enabledPlotSizes: normalized.enabledPlotSizes
+    });
   }
 
   function handleDocumentClick(e) {
@@ -2169,9 +2831,55 @@
       return;
     }
 
-    // 1b. Modal close button or backdrop click
-    if (target.closest('#btn-close-guide') || target.id === 'rules-modal') {
+    // 1b. Modal close button (backdrop click does not close modal)
+    if (target.closest('#btn-close-guide')) {
       closeRulesModal();
+      return;
+    }
+
+    // 1c. Tile Sizes settings gear button & modal controls (backdrop click does not close modal)
+    if (target.closest('#btn-open-tile-settings')) {
+      openTileSettingsModal();
+      return;
+    }
+    if (
+      target.closest('#btn-close-tile-settings') ||
+      target.closest('#btn-done-tile-settings')
+    ) {
+      closeTileSettingsModal();
+      return;
+    }
+    if (target.closest('#btn-reset-tile-sizes')) {
+      handleResetTileSizes();
+      return;
+    }
+    var deleteCustomBtn = target.closest('[data-action="delete-custom-plot"]');
+    if (deleteCustomBtn) {
+      handleDeleteCustomTile(deleteCustomBtn.dataset.plotId);
+      return;
+    }
+
+    // 1d. Plot Zoom button & modal controls (backdrop click does not close modal)
+    var zoomBtn = target.closest('[data-action="zoom-plot"]');
+    if (zoomBtn) {
+      openPlotZoomModal(zoomBtn.dataset.plot);
+      return;
+    }
+    if (target.closest('#btn-close-plot-zoom')) {
+      closePlotZoomModal(false);
+      return;
+    }
+    if (target.closest('#btn-plot-zoom-in')) {
+      stepPlotZoom(1);
+      return;
+    }
+    if (target.closest('#btn-plot-zoom-out')) {
+      stepPlotZoom(-1);
+      return;
+    }
+    if (target.closest('#btn-plot-zoom-reset')) {
+      zoomScale = 1;
+      applyZoomScale();
       return;
     }
 
@@ -2218,7 +2926,7 @@
     if (unlockBtn) {
       var unlockType = unlockBtn.dataset.unlock;
       if (unlockType === 'enable_10mound') {
-        setState({ densityMode: 'all' });
+        setState({ densityMode: 'all', companionPlotFilter: 'all' });
       }
       return;
     }
@@ -2281,10 +2989,24 @@
       return;
     }
 
-    // 11. Companion section sub-filters
+    // 11. Companion section sub-filters (multi-select union OR filter; 'all' resets)
     var compPlotBtn = target.closest('.comp-filter-btn[data-comp-plot]');
     if (compPlotBtn) {
-      setState({ companionPlotFilter: compPlotBtn.dataset.compPlot });
+      var clickedId = compPlotBtn.dataset.compPlot;
+      if (clickedId === 'all') {
+        setState({ companionPlotFilter: 'all' });
+      } else {
+        var currentSelected = getSelectedCompPlotList(state.companionPlotFilter).slice();
+        var existingIdx = currentSelected.indexOf(clickedId);
+        if (existingIdx !== -1) {
+          currentSelected.splice(existingIdx, 1);
+        } else {
+          currentSelected.push(clickedId);
+        }
+        setState({
+          companionPlotFilter: normalizeCompPlotFilter(currentSelected, getEnabledPlotSizes())
+        });
+      }
       return;
     }
 
@@ -2296,8 +3018,20 @@
   }
 
   function handleDocumentKeydown(e) {
-    // Close Giant Rules modal with Escape
+    // Close active modal with Escape
     if (e.key === 'Escape') {
+      var zoomModal = document.getElementById('plot-zoom-modal');
+      if (zoomModal && !zoomModal.hidden) {
+        e.preventDefault();
+        closePlotZoomModal(false);
+        return;
+      }
+      var tileModal = document.getElementById('tile-settings-modal');
+      if (tileModal && !tileModal.hidden) {
+        e.preventDefault();
+        closeTileSettingsModal();
+        return;
+      }
       var modal = document.getElementById('rules-modal');
       if (modal && !modal.hidden) {
         e.preventDefault();
@@ -2346,12 +3080,40 @@
     }
     initialized = true;
 
-    // Normalize initial state safely against loaded crops/seasons
-    state = applyStateInvariants(DEFAULT_STATE, {});
+    // Normalize initial state safely against loaded crops/seasons and persisted tile sizes
+    var persistedTiles = loadPersistedTileConfig();
+    state = applyStateInvariants(
+      DEFAULT_STATE,
+      persistedTiles
+        ? {
+            customPlotSizes: persistedTiles.customPlotSizes,
+            enabledPlotSizes: persistedTiles.enabledPlotSizes
+          }
+        : {
+            customPlotSizes: [],
+            enabledPlotSizes: getDefaultPlotSizes()
+          }
+    );
 
     document.addEventListener('click', handleDocumentClick);
     document.addEventListener('keydown', handleDocumentKeydown);
+    document.addEventListener('submit', function (e) {
+      if (e.target && e.target.id === 'tile-custom-form') {
+        e.preventDefault();
+        handleAddCustomTile();
+      }
+    });
     document.addEventListener('input', function (e) {
+      if (e.target && (e.target.id === 'custom-tile-rows' || e.target.id === 'custom-tile-cols')) {
+        var dimMax = getMaxPlotDim();
+        var dimParsed = parseInt(e.target.value, 10);
+        if (isFinite(dimParsed) && dimParsed > dimMax) {
+          e.target.value = String(dimMax);
+        }
+        setCustomTileError('');
+        updateCustomTilePreview();
+        return;
+      }
       if (e.target && e.target.id === 'seed-count') {
         var inputEl = e.target;
         var raw = inputEl.value;
@@ -2370,6 +3132,19 @@
       }
     });
     document.addEventListener('change', function (e) {
+      if (e.target && e.target.getAttribute && e.target.getAttribute('data-action') === 'toggle-plot-size') {
+        handleTogglePlotSize(e.target.getAttribute('data-plot-id'), Boolean(e.target.checked));
+        return;
+      }
+      if (e.target && (e.target.id === 'custom-tile-rows' || e.target.id === 'custom-tile-cols')) {
+        var chMax = getMaxPlotDim();
+        var chParsed = parseInt(e.target.value, 10);
+        if (isFinite(chParsed) && chParsed > chMax) {
+          e.target.value = String(chMax);
+        }
+        updateCustomTilePreview();
+        return;
+      }
       if (e.target && e.target.id === 'seed-count') {
         var inputEl = e.target;
         var raw = inputEl.value;

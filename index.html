@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DST Giant Crop Calculator — Don't Starve Together</title>
+  <link rel="icon" type="image/png" href="assets/wiki/Garden_Hoe.png" />
 
   <!-- Google Fonts: Almendra + Grenze Gotisch + Source Sans 3 + JetBrains Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -203,15 +204,27 @@
       </div>
     </div>
 
-    <!-- 4. Simultaneous 3-Plot Comparison Stage (1×1, 1×2, 2×2) -->
+    <!-- 4. Simultaneous Plot Comparison Stage (default 1×1, 1×2, 2×2 + custom sizes) -->
     <section id="plots-section" class="plots-section" aria-labelledby="plots-section-title">
       <div class="section-heading">
-        <div>
+        <div class="section-heading-row">
           <h2 id="plots-section-title" class="section-title">Tile Comparison</h2>
+          <button
+            type="button"
+            id="btn-open-tile-settings"
+            class="btn-icon-gear"
+            aria-haspopup="dialog"
+            aria-controls="tile-settings-modal"
+            aria-label="Configure tile sizes"
+            title="Configure tile sizes"
+          >
+            <i data-lucide="settings" aria-hidden="true"></i>
+          </button>
         </div>
       </div>
 
-      <div id="plots-grid" class="plots-grid">
+      <div id="plots-grid" class="plots-grid" data-plot-count="3">
+        <!-- Default built-in slots; synchronized dynamically by js/ui/app.js -->
         <article id="plot-card-1x1" class="plot-card" data-plot="1x1" aria-label="1 by 1 tile design"></article>
         <article id="plot-card-1x2" class="plot-card" data-plot="1x2" aria-label="1 by 2 tile design"></article>
         <article id="plot-card-2x2" class="plot-card" data-plot="2x2" aria-label="2 by 2 tile design"></article>
@@ -419,6 +432,91 @@
             </ul>
           </article>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tile Sizes Configuration Modal -->
+  <div id="tile-settings-modal" class="rules-modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="tile-settings-modal-title" hidden>
+    <div class="rules-modal-dialog tile-settings-dialog" role="document">
+      <div class="rules-modal-header">
+        <h2 id="tile-settings-modal-title" class="rules-modal-title">
+          <i data-lucide="settings" aria-hidden="true"></i>
+          <span>Tile Sizes</span>
+        </h2>
+        <button type="button" id="btn-close-tile-settings" class="rules-modal-close" aria-label="Close modal">
+          <i data-lucide="x" aria-hidden="true"></i>
+        </button>
+      </div>
+
+      <div class="rules-modal-body tile-settings-body">
+        <section class="tile-settings-section" aria-labelledby="tile-options-heading">
+          <h3 id="tile-options-heading" class="tile-settings-subtitle">Active Comparison Sizes</h3>
+          <div id="tile-options-list" class="tile-options-list"></div>
+        </section>
+
+        <section class="tile-settings-section" aria-labelledby="tile-custom-heading">
+          <h3 id="tile-custom-heading" class="tile-settings-subtitle">Add Custom Size</h3>
+          <form id="tile-custom-form" class="tile-custom-form" novalidate>
+            <div class="tile-custom-inputs">
+              <label class="tile-dim-field" for="custom-tile-rows">
+                <span>Rows</span>
+                <input id="custom-tile-rows" class="seed-input tile-dim-input num-tabular" type="number" inputmode="numeric" min="1" max="15" step="1" value="2" />
+              </label>
+              <span class="tile-dim-sep" aria-hidden="true">×</span>
+              <label class="tile-dim-field" for="custom-tile-cols">
+                <span>Cols</span>
+                <input id="custom-tile-cols" class="seed-input tile-dim-input num-tabular" type="number" inputmode="numeric" min="1" max="15" step="1" value="3" />
+              </label>
+              <span id="tile-custom-preview" class="tile-custom-preview num-tabular">2×3 (6 Tiles)</span>
+              <button type="submit" id="btn-add-custom-tile" class="btn-brass">
+                <i data-lucide="plus" aria-hidden="true"></i>
+                <span>Add</span>
+              </button>
+            </div>
+            <p id="tile-custom-error" class="tile-custom-error is-hidden" role="alert"></p>
+          </form>
+        </section>
+      </div>
+
+      <div class="tile-modal-footer">
+        <button type="button" id="btn-reset-tile-sizes" class="btn-ghost">Reset defaults</button>
+        <button type="button" id="btn-done-tile-settings" class="btn-brass">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Large Plot Zoom Modal -->
+  <div id="plot-zoom-modal" class="rules-modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="plot-zoom-modal-title" hidden>
+    <div class="rules-modal-dialog plot-zoom-dialog" role="document">
+      <div class="rules-modal-header plot-zoom-header">
+        <div class="plot-zoom-title-wrap">
+          <h2 id="plot-zoom-modal-title" class="rules-modal-title">
+            <span id="plot-zoom-title-text">Layout Preview</span>
+          </h2>
+          <p id="plot-zoom-subtitle" class="plot-zoom-subtitle num-tabular"></p>
+        </div>
+        <div class="plot-zoom-header-controls">
+          <div class="plot-zoom-stepper" role="group" aria-label="Zoom level">
+            <button type="button" id="btn-plot-zoom-out" class="plot-zoom-step-btn" aria-label="Zoom out" title="Zoom out">
+              <i data-lucide="minus" aria-hidden="true"></i>
+            </button>
+            <button type="button" id="btn-plot-zoom-reset" class="plot-zoom-level num-tabular" aria-label="Reset zoom to 100%" title="Reset zoom (100%)">100%</button>
+            <button type="button" id="btn-plot-zoom-in" class="plot-zoom-step-btn" aria-label="Zoom in" title="Zoom in">
+              <i data-lucide="plus" aria-hidden="true"></i>
+            </button>
+          </div>
+          <button type="button" id="btn-close-plot-zoom" class="rules-modal-close" aria-label="Close modal">
+            <i data-lucide="x" aria-hidden="true"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="rules-modal-body plot-zoom-body">
+        <div class="plot-zoom-stage-scroll">
+          <div id="plot-zoom-stage" class="plot-zoom-stage"></div>
+        </div>
+        <div id="plot-zoom-legend" class="plot-zoom-legend"></div>
       </div>
     </div>
   </div>
