@@ -18,8 +18,13 @@
     summer: 'in Summer'
   };
 
-  function inSeasonPt(season) {
+  function inSeasonEn(season) {
     return SEASON_IN_EN[season] || ('in ' + season);
+  }
+
+  function normalizeSeedCount(val) {
+    var n = Number(val);
+    return isFinite(n) && n > 0 ? Math.floor(n) : null;
   }
 
   function round1(n) {
@@ -35,7 +40,7 @@
   // ==========================================================================
 
   /**
-   * Returns all preferred crops for a given season, sorted alphabetically by namePt.
+   * Returns all preferred crops for a given season.
    * @param {'autumn'|'winter'|'spring'|'summer'} season
    * @returns {Object[]}
    */
@@ -143,7 +148,7 @@
   // ==========================================================================
 
   /**
-   * Builds exact Portuguese fertilizer prescription for an unbalanced layout.
+   * Builds exact English fertilizer prescription for an unbalanced layout.
    * @param {'G'|'C'|'M'} deficitNutrient
    * @param {number} totalPts
    * @param {number} perTilePts
@@ -313,6 +318,8 @@
   // 4. Layout Matching & Evaluation
   // ==========================================================================
 
+  var matchingLayoutsCache = {};
+
   /**
    * Returns all valid tiled layouts matching pairing.ratio on targetPlotSize under densityMode.
    * Sorted by totalPlants descending (highest yield variant first).
@@ -324,12 +331,25 @@
   function getMatchingLayouts(pairing, targetPlotSize, densityMode) {
     if (!pairing || !DSTFarm.LAYOUTS || !DSTFarm.tileLayoutToPlot) return [];
     var classicOnly = densityMode === 'classic_3x3';
+    var cacheKey =
+      (pairing.customLayout ? 'C:' + pairing.customLayout.id : 'R:' + pairing.ratio) +
+      '|' + targetPlotSize +
+      '|' + (classicOnly ? '1' : '0') +
+      '|' + DSTFarm.LAYOUTS.length;
+
+    if (Object.prototype.hasOwnProperty.call(matchingLayoutsCache, cacheKey)) {
+      return matchingLayoutsCache[cacheKey].slice();
+    }
+
     var matches = [];
 
     if (pairing.customLayout) {
-      if (classicOnly && pairing.customLayout.requires10Mound) return [];
-      var customTiled = DSTFarm.tileLayoutToPlot(pairing.customLayout, targetPlotSize);
-      return customTiled ? [customTiled] : [];
+      if (!(classicOnly && pairing.customLayout.requires10Mound)) {
+        var customTiled = DSTFarm.tileLayoutToPlot(pairing.customLayout, targetPlotSize);
+        if (customTiled) matches.push(customTiled);
+      }
+      matchingLayoutsCache[cacheKey] = matches;
+      return matches.slice();
     }
 
     for (var i = 0; i < DSTFarm.LAYOUTS.length; i++) {
@@ -348,7 +368,8 @@
       return a.id.localeCompare(b.id);
     });
 
-    return matches;
+    matchingLayoutsCache[cacheKey] = matches;
+    return matches.slice();
   }
 
   /**
@@ -373,7 +394,7 @@
     } else {
       var nativeSpec = DSTFarm.PLOT_SPECS[pairing.nativePlot] || { label: pairing.nativePlot, tileCount: 2 };
       unavailableReason = 'This combination (' + pairing.ratio + ') requires a ' +
-        nativeSpec.label + ' tile (' + nativeSpec.tileCount + ' tiles).';
+        nativeSpec.label + ' layout (' + nativeSpec.tileCount + ' tiles).';
       unavailableHint = 'With ratio ' + pairing.ratio + ', at least ' +
         nativeSpec.tileCount + ' tiles (' + nativeSpec.label +
         ' tiles) are needed so every crop reaches ≥4 family members within 1 tile.';
@@ -420,7 +441,7 @@
     var densityMode = opts.densityMode || 'all';
     var equivalentOverrides = opts.equivalentOverrides || null;
     var preferredLayoutId = opts.preferredLayoutId || null;
-    var seedLimit = Number(opts.seedCount) > 0 ? Math.floor(Number(opts.seedCount)) : null;
+    var seedLimit = normalizeSeedCount(opts.seedCount);
     var rankMode = opts.rankBy || 'focus_giants';
     var isRelaxed = Boolean(pairing.isRelaxed);
     var minimumMode = rankMode === 'minimum';
@@ -444,7 +465,11 @@
         var target = seedLimit !== null ? seedLimit : 1;
         var reaching = matches.filter(function (m) { return focusCountOf(m) >= target; });
         if (reaching.length === 0) {
-          var maxFocus = Math.max.apply(null, matches.map(focusCountOf));
+          var maxFocus = 0;
+          for (var mfi = 0; mfi < matches.length; mfi++) {
+            var mfc = focusCountOf(matches[mfi]);
+            if (mfi === 0 || mfc > maxFocus) maxFocus = mfc;
+          }
           var shortEval = buildPairingUnavailableEval(pairing, targetPlotSize, focusCropId, densityMode, equivalentOverrides);
           shortEval.unavailableReason = 'This tile size only reaches ' + maxFocus + ' focus giants (wanted ' + target + ').';
           shortEval.unavailableHint = 'Use a larger tile size or lower the wanted amount.';
@@ -452,7 +477,7 @@
           shortEval.seedBlock = { type: 'target', value: maxFocus };
           return shortEval;
         }
-        matches = reaching.slice().sort(function (a, b) {
+        matches = reaching.sort(function (a, b) {
           if (a.totalPlants !== b.totalPlants) return a.totalPlants - b.totalPlants;
           if (focusCountOf(a) !== focusCountOf(b)) return focusCountOf(a) - focusCountOf(b);
           return a.id.localeCompare(b.id);
@@ -460,7 +485,11 @@
       } else if (seedLimit !== null) {
         var fitting = matches.filter(function (m) { return focusCountOf(m) <= seedLimit; });
         if (fitting.length === 0) {
-          var minNeeded = Math.min.apply(null, matches.map(focusCountOf));
+          var minNeeded = 0;
+          for (var mni = 0; mni < matches.length; mni++) {
+            var mnc = focusCountOf(matches[mni]);
+            if (mni === 0 || mnc < minNeeded) minNeeded = mnc;
+          }
           var blocked = buildPairingUnavailableEval(pairing, targetPlotSize, focusCropId, densityMode, equivalentOverrides);
           blocked.unavailableReason = 'Needs at least ' + minNeeded + ' ' +
             ((DSTFarm.CROPS[focusCropId] && DSTFarm.CROPS[focusCropId].seedNameEn) || 'seeds') +
@@ -595,7 +624,7 @@
    * Compares two PlotEvaluations. Returns < 0 if `a` is better than `b`.
    * @param {Object} a
    * @param {Object} b
-   * @param {'focus_giants'|'total_giants'|'per_tile'} [rankBy='focus_giants']
+   * @param {'focus_giants'|'total_giants'|'per_tile'|'minimum'} [rankBy='focus_giants']
    * @returns {number}
    */
   function compareEvaluations(a, b, rankBy) {
@@ -615,7 +644,6 @@
       if (b.totalGiants !== a.totalGiants) return b.totalGiants - a.totalGiants;
       if (a.fertilizerPts !== b.fertilizerPts) return a.fertilizerPts - b.fertilizerPts;
       if (a.speciesCount !== b.speciesCount) return a.speciesCount - b.speciesCount;
-      if (a.tileCount !== b.tileCount) return a.tileCount - b.tileCount;
       if (a10 !== b10) return a10 - b10;
     } else if (mode === 'total_giants') {
       if (b.totalGiants !== a.totalGiants) return b.totalGiants - a.totalGiants;
@@ -666,7 +694,7 @@
   var relaxedCache = {};
   DSTFarm.RELAXED_PAIRINGS_BY_ID = DSTFarm.RELAXED_PAIRINGS_BY_ID || {};
 
-  function buildRelaxedPairing(season, focusCropId, focusGroup, parts) {
+  function buildRelaxedPairing(season, focusCropId, parts) {
     // parts: [{ group, count }] ; first entry is the focus group
     var n = 0;
     for (var i = 0; i < parts.length; i++) n += parts[i].count;
@@ -697,15 +725,40 @@
     var holes = n === 10 ? HOLES_10 : HOLE_ORDER_9.slice(0, n);
     var perTile = {};
     var slots = [];
+    var slotsByRole = {};
     var hi = 0;
     roles.forEach(function (ra) {
       var cnt = countByKey[ra.equivKey];
       perTile[ra.role] = cnt;
+      slotsByRole[ra.role] = [];
       for (var k = 0; k < cnt; k++) {
-        slots.push({ tile: [0, 0], localXY: holes[hi].slice(), worldXY: holes[hi].slice(), role: ra.role });
+        var slot = { tile: [0, 0], localXY: holes[hi].slice(), worldXY: holes[hi].slice(), role: ra.role };
+        slots.push(slot);
+        slotsByRole[ra.role].push(slot);
         hi++;
       }
     });
+    var max3rdSiblingDist = 0;
+    Object.keys(slotsByRole).forEach(function (role) {
+      var group = slotsByRole[role];
+      if (group.length < 4) return;
+      for (var gi = 0; gi < group.length; gi++) {
+        var dists = [];
+        var p1 = group[gi].worldXY;
+        for (var gj = 0; gj < group.length; gj++) {
+          if (gi === gj) continue;
+          var p2 = group[gj].worldXY;
+          var dx = p1[0] - p2[0];
+          var dy = p1[1] - p2[1];
+          dists.push(Math.sqrt(dx * dx + dy * dy));
+        }
+        dists.sort(function (a, b) { return a - b; });
+        if (dists[2] > max3rdSiblingDist) {
+          max3rdSiblingDist = dists[2];
+        }
+      }
+    });
+    max3rdSiblingDist = Math.round(max3rdSiblingDist * 1000) / 1000;
     var weights = Object.assign({}, perTile);
     pairing.customLayout = {
       id: pairing.id + '_layout',
@@ -724,7 +777,7 @@
       perTileRoleCounts: perTile,
       totalRoleCounts: Object.assign({}, perTile),
       minSpacing: n === 10 ? 1 : 1.33,
-      max3rdSiblingDist: 3.77,
+      max3rdSiblingDist: max3rdSiblingDist,
       has5thCropCaveat: false,
       notePt: 'Focus crops reach family ≥4 inside each tile. Companions with fewer than 4 plants stay regular (non-giant) but still balance the nutrients.',
       slots: slots
@@ -753,6 +806,7 @@
 
       var recurse = function (start, chosen) {
         if (chosen.length > 0) enumerateCounts(chosen);
+        // Cap at 4 companions (5 species total: 1 focus + 4 companions) to match layout roles A..E.
         if (chosen.length >= 4) return;
         for (var ci = start; ci < comps.length; ci++) {
           recurse(ci + 1, chosen.concat([comps[ci]]));
@@ -780,7 +834,7 @@
                 for (var r = 0; r < chosen.length; r++) {
                   parts.push({ group: chosen[r], count: counts[r] });
                 }
-                var pairing = buildRelaxedPairing(season, focusCropId, focusGroup, parts);
+                var pairing = buildRelaxedPairing(season, focusCropId, parts);
                 out.push(pairing);
                 DSTFarm.RELAXED_PAIRINGS_BY_ID[pairing.id] = pairing;
               }
@@ -833,20 +887,7 @@
     return out.slice(0, 3).join(' or ');
   }
 
-  function formatUniqueFertilizerNutrients(pairings) {
-    var seen = {};
-    var names = [];
-    for (var i = 0; i < pairings.length; i++) {
-      var n = pairings[i].deficitNutrient;
-      if (n && !seen[n]) {
-        seen[n] = true;
-        names.push(DSTFarm.NUTRIENTS[n] ? DSTFarm.NUTRIENTS[n].shortPt : n);
-      }
-    }
-    return names.join(' / ');
-  }
-
-  function buildAutoBestUnavailableEval(season, focusCropId, plotSize, densityMode, nutritionMode) {
+  function buildAutoBestUnavailableEval(season, focusCropId, plotSize, densityMode, nutritionMode, bothMode) {
     var crop = DSTFarm.CROPS[focusCropId];
     var cropPt = crop ? crop.namePt : focusCropId;
     var plotSpec = DSTFarm.PLOT_SPECS[plotSize];
@@ -860,32 +901,43 @@
       var prefNames = crop
         ? crop.preferredSeasons.map(function (s) { return DSTFarm.SEASONS[s].nameEn || DSTFarm.SEASONS[s].namePt; }).join(', ')
         : '';
-      unavailableReason = cropPt + ' is out of season ' + inSeasonPt(season) + '.';
+      unavailableReason = cropPt + ' is out of season ' + inSeasonEn(season) + '.';
       unavailableHint = prefNames
         ? ('Preferred seasons for ' + cropPt + ': ' + prefNames + '. Plant in a preferred season to grow giants.')
         : 'Select one of this crop\'s preferred seasons.';
       unlockAction = null;
     } else {
       var sameNutrAllDensity = densityMode === 'classic_3x3'
-        ? findAvailableMatchesForPool(filterCandidatePairings(season, focusCropId, nutritionMode), plotSize, 'all')
+        ? findAvailableMatchesForPool(filterCandidatePairings(season, focusCropId, nutritionMode, bothMode), plotSize, 'all')
         : [];
 
       if (sameNutrAllDensity.length > 0) {
         var ratios10 = formatUniqueRatios(sameNutrAllDensity);
         unlockAction = 'enable_10mound';
-        unavailableReason = cropPt + ' ' + inSeasonPt(season) + ' requires 10 mounds/tile on ' + plotLabel + '.';
+        unavailableReason = cropPt + ' ' + inSeasonEn(season) + ' requires 10 mounds/tile on ' + plotLabel + '.';
         unavailableHint = 'The zero-fertilizer combination (' + ratios10 +
           ') needs 10 mounds/tile on ' + plotLabel + '. Switch to All (≤10/tile) to unlock it.';
       } else {
         unlockAction = null;
-        if (season === 'summer' && plotSize === '1x1') {
-          unavailableReason = 'No zero-fertilizer combo fits in 1×1 during Summer.';
-          unavailableHint = 'Summer has no 0-fertilizer pairing on a single tile. Use a 1×2 or 2×2 tile.';
-        } else if (season === 'winter' && plotSize === '1x1') {
-          unavailableReason = 'No giant combo fits in 1×1 during Winter.';
-          unavailableHint = 'Winter crops cannot balance nutrients on a single tile. Use a 1×2 or 2×2 tile.';
+        var hasBothModeMatch = !bothMode &&
+          findAvailableMatchesForPool(filterCandidatePairings(season, focusCropId, nutritionMode, true), plotSize, densityMode).length > 0;
+        var hasBothMode10Match = !bothMode && !hasBothModeMatch && densityMode === 'classic_3x3' &&
+          findAvailableMatchesForPool(filterCandidatePairings(season, focusCropId, nutritionMode, true), plotSize, 'all').length > 0;
+
+        if (hasBothModeMatch) {
+          unavailableReason = 'No all-giant zero-fertilizer combo fits ' + cropPt + ' on a ' + plotLabel + ' tile ' + inSeasonEn(season) + '.';
+          unavailableHint = 'Switch Companions to Both to allow regular (non-giant) companions on ' + plotLabel + ', or use a larger tile size (1×2 or 2×2).';
+        } else if (hasBothMode10Match) {
+          unavailableReason = 'No all-giant zero-fertilizer combo fits ' + cropPt + ' on a ' + plotLabel + ' tile ' + inSeasonEn(season) + '.';
+          unavailableHint = 'Switch Companions to Both with All (≤10/tile) density to unlock a ' + plotLabel + ' design, or use a larger tile size (1×2 or 2×2).';
+        } else if (season === 'summer' && plotSize === '1x1' && !bothMode) {
+          unavailableReason = 'No all-giant zero-fertilizer combo fits ' + cropPt + ' in 1×1 during Summer.';
+          unavailableHint = 'Use a 1×2 or 2×2 tile to balance nutrients without fertilizer and reach ≥4 family members.';
+        } else if (season === 'winter' && plotSize === '1x1' && !bothMode) {
+          unavailableReason = 'No all-giant zero-fertilizer combo fits ' + cropPt + ' in 1×1 during Winter.';
+          unavailableHint = 'Use a 1×2 or 2×2 tile to balance nutrients without fertilizer and reach ≥4 family members.';
         } else {
-          unavailableReason = cropPt + ' has no zero-fertilizer combo for a ' + plotLabel + ' tile ' + inSeasonPt(season) + '.';
+          unavailableReason = cropPt + ' has no zero-fertilizer combo for a ' + plotLabel + ' tile ' + inSeasonEn(season) + '.';
           unavailableHint = 'Use a larger tile size (1×2 or 2×2) to balance nutrients without fertilizer and reach ≥4 family members.';
         }
       }
@@ -933,9 +985,8 @@
     var selectedPairingId = p.selectedPairingId || null;
     var equivalentOverrides = p.equivalentOverrides || null;
     var layoutVariantOverrides = p.layoutVariantOverrides || {};
-    var seedCount = Number(p.seedCount) > 0 ? Math.floor(Number(p.seedCount)) : null;
+    var seedCount = normalizeSeedCount(p.seedCount);
     var bothMode = p.companionMode === 'both';
-    var evalRank = rankBy;
     var evalExtra = {
       seedCount: seedCount,
       rankBy: rankBy
@@ -944,6 +995,9 @@
     // Determine Preview Mode vs Auto-Best Mode
     var activePairing = null;
     var byId = DSTFarm.PAIRINGS_BY_ID || {};
+    if (bothMode && selectedPairingId && selectedPairingId.indexOf('relaxed_') === 0 && !DSTFarm.RELAXED_PAIRINGS_BY_ID[selectedPairingId]) {
+      getRelaxedPairings(season, focusCropId);
+    }
     var candidateRaw = selectedPairingId ? (byId[selectedPairingId] || (bothMode && DSTFarm.RELAXED_PAIRINGS_BY_ID[selectedPairingId])) : null;
     if (candidateRaw) {
       var candidate = candidateRaw;
@@ -959,15 +1013,20 @@
     var plotOrder = DSTFarm.PLOT_ORDER || ['1x1', '1x2', '2x2'];
     var plots = {};
 
+    var evalOpts = {
+      focusCropId: focusCropId,
+      densityMode: densityMode,
+      equivalentOverrides: equivalentOverrides,
+      preferredLayoutId: null,
+      seedCount: seedCount,
+      rankBy: rankBy
+    };
+
     if (isPreviewMode) {
       for (var pi = 0; pi < plotOrder.length; pi++) {
         var size = plotOrder[pi];
-        plots[size] = evaluatePairingForPlot(activePairing, size, Object.assign({
-          focusCropId: focusCropId,
-          densityMode: densityMode,
-          equivalentOverrides: equivalentOverrides,
-          preferredLayoutId: layoutVariantOverrides[size] || null
-        }, evalExtra));
+        evalOpts.preferredLayoutId = layoutVariantOverrides[size] || null;
+        plots[size] = evaluatePairingForPlot(activePairing, size, evalOpts);
       }
     } else {
       var candidates = filterCandidatePairings(season, focusCropId, nutritionMode, bothMode);
@@ -976,14 +1035,10 @@
         var plotSize = plotOrder[i];
         var evals = [];
         var seedBlockInfo = null;
+        evalOpts.preferredLayoutId = null;
 
         for (var ci = 0; ci < candidates.length; ci++) {
-          var ev = evaluatePairingForPlot(candidates[ci], plotSize, Object.assign({
-            focusCropId: focusCropId,
-            densityMode: densityMode,
-            equivalentOverrides: equivalentOverrides,
-            preferredLayoutId: null
-          }, evalExtra));
+          var ev = evaluatePairingForPlot(candidates[ci], plotSize, evalOpts);
           if (ev.available) {
             evals.push(ev);
           } else if (ev.seedBlock) {
@@ -1003,7 +1058,8 @@
             focusCropId,
             plotSize,
             densityMode,
-            nutritionMode
+            nutritionMode,
+            bothMode
           );
           if (seedBlockInfo !== null) {
             var seedCrop = DSTFarm.CROPS[focusCropId];
@@ -1021,7 +1077,7 @@
           }
         } else {
           evals.sort(function (a, b) {
-            return compareEvaluations(a, b, evalRank);
+            return compareEvaluations(a, b, rankBy);
           });
           var bestEval = evals[0];
           var requestedVariant = layoutVariantOverrides[plotSize] || null;
@@ -1030,12 +1086,8 @@
               return v.layoutId === requestedVariant;
             });
             if (hasRequested) {
-              bestEval = evaluatePairingForPlot(bestEval.pairing, plotSize, Object.assign({
-                focusCropId: focusCropId,
-                densityMode: densityMode,
-                equivalentOverrides: equivalentOverrides,
-                preferredLayoutId: requestedVariant
-              }, evalExtra));
+              evalOpts.preferredLayoutId = requestedVariant;
+              bestEval = evaluatePairingForPlot(bestEval.pairing, plotSize, evalOpts);
             }
           }
           plots[plotSize] = bestEval;
@@ -1056,7 +1108,7 @@
     var winnerPlotSize = null;
     if (availablePlots.length > 0) {
       availablePlots.sort(function (a, b) {
-        return compareEvaluations(a, b, evalRank);
+        return compareEvaluations(a, b, rankBy);
       });
       winnerPlotSize = availablePlots[0].plotSize;
       plots[winnerPlotSize].isWinner = true;
@@ -1092,9 +1144,8 @@
     var equivalentOverrides = p.equivalentOverrides || null;
     var companionPlotFilter = p.companionPlotFilter || 'all';
     var companionNutrFilter = p.companionNutrFilter || 'all';
-    var seedCount = Number(p.seedCount) > 0 ? Math.floor(Number(p.seedCount)) : null;
+    var seedCount = normalizeSeedCount(p.seedCount);
     var bothMode = p.companionMode === 'both';
-    var evalRank = rankBy;
     var evalExtra = {
       seedCount: seedCount,
       rankBy: rankBy
@@ -1112,6 +1163,15 @@
     var plotOrder = DSTFarm.PLOT_ORDER || ['1x1', '1x2', '2x2'];
     var visible = [];
     var hiddenBy3x3Count = 0;
+
+    var compEvalOpts = {
+      focusCropId: focusCropId,
+      densityMode: densityMode,
+      equivalentOverrides: equivalentOverrides,
+      preferredLayoutId: null,
+      seedCount: seedCount,
+      rankBy: rankBy
+    };
 
     for (var i = 0; i < candidates.length; i++) {
       var pairing = candidates[i];
@@ -1134,7 +1194,8 @@
         continue;
       }
 
-      if (companionPlotFilter !== 'all' && !compatiblePlots[companionPlotFilter]) {
+      var passedPlotFilter = companionPlotFilter === 'all' || compatiblePlots[companionPlotFilter];
+      if (!passedPlotFilter) {
         continue;
       }
 
@@ -1142,27 +1203,19 @@
       var evalsByPlot = {};
       for (var pi = 0; pi < plotOrder.length; pi++) {
         var size = plotOrder[pi];
-        var ev = evaluatePairingForPlot(pairing, size, Object.assign({
-          focusCropId: focusCropId,
-          densityMode: densityMode,
-          equivalentOverrides: equivalentOverrides,
-          preferredLayoutId: null
-        }, evalExtra));
+        var ev = evaluatePairingForPlot(pairing, size, compEvalOpts);
         evalsByPlot[size] = ev;
         if (ev.available) availableEvals.push(ev);
         if (seedCount !== null) compatiblePlots[size] = ev.available;
       }
 
-      if (availableEvals.length === 0) {
+      if (availableEvals.length === 0 || (companionPlotFilter !== 'all' && !compatiblePlots[companionPlotFilter])) {
         hiddenBySeedsCount++;
-        continue;
-      }
-      if (companionPlotFilter !== 'all' && !compatiblePlots[companionPlotFilter]) {
         continue;
       }
 
       availableEvals.sort(function (a, b) {
-        return compareEvaluations(a, b, evalRank);
+        return compareEvaluations(a, b, rankBy);
       });
 
       var bestEval = availableEvals[0];
@@ -1198,7 +1251,7 @@
       var aAuto = a.pairing.isAutoNutrient ? 0 : 1;
       var bAuto = b.pairing.isAutoNutrient ? 0 : 1;
       if (aAuto !== bAuto) return aAuto - bAuto;
-      return compareEvaluations(a.bestEval, b.bestEval, evalRank);
+      return compareEvaluations(a.bestEval, b.bestEval, rankBy);
     });
 
     var autoCount = 0;

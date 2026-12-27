@@ -79,10 +79,10 @@
   --nutr-m: #C67152;
   --nutr-m-bg: rgba(198, 113, 82, 0.15);
 
-  /* ---- Water Tier Colors ---- */
-  --water-low: #6BBF9B;
-  --water-medium: #5EA6DF;
-  --water-high: #3B82F6;
+  /* ---- Water Tier Colors (Light → Medium → Deep Soft Blue) ---- */
+  --water-low: #BCE0F7;
+  --water-medium: #7AB8E8;
+  --water-high: #4E92D6;
 
   /* ---- Top-View Tilled Farm Soil Grid Palette (Echoing image1.png) ---- */
   --soil-crust: #24160D;

@@ -49,7 +49,7 @@
   </header>
 
   <main id="app-main" class="app-main container">
-    <!-- 1. Crop & Preferred Season Pickers (Plant Mode Only) -->
+    <!-- 1. Crop & Preferred Season Pickers -->
     <section id="selection-panel" class="panel selection-panel" aria-label="Crop and season selection">
       <div id="selection-flow" class="selector-flow">
         <div id="primary-selector" class="selector-step">
@@ -111,8 +111,8 @@
         </div>
 
         <div class="focus-options" id="focus-options">
-          <label class="seed-input-wrap" for="seed-count" title="How many seeds of the focus crop you own. Designs needing more are hidden.">
-            <span id="seed-count-label">Seeds you have</span>
+          <label class="seed-input-wrap" for="seed-count" title="How many seeds of the focus crop you have available to plant. Designs needing more are hidden.">
+            <span id="seed-count-label">Seeds available to plant</span>
             <input
               type="number"
               id="seed-count"
@@ -187,6 +187,15 @@
           <i data-lucide="sparkles" aria-hidden="true"></i>
           <span>Unlock 10 mounds/tile</span>
         </button>
+        <button
+          type="button"
+          id="btn-preview-clear-seeds"
+          class="btn-unlock is-hidden"
+          data-action="clear-seed-count"
+        >
+          <i data-lucide="rotate-ccw" aria-hidden="true"></i>
+          <span>Clear seed limit</span>
+        </button>
         <button type="button" id="btn-reset-auto-best" class="btn-brass">
           <i data-lucide="rotate-ccw" aria-hidden="true"></i>
           <span>Best Auto Combo per Tile</span>
@@ -199,9 +208,6 @@
       <div class="section-heading">
         <div>
           <h2 id="plots-section-title" class="section-title">Tile Comparison</h2>
-          <p id="plots-section-subtitle" class="section-subtitle">
-            The best design is highlighted in green; other compatible tiles are shown as suggestions. Compares 1×1, 1×2 and 2×2.
-          </p>
         </div>
       </div>
 
@@ -217,9 +223,6 @@
       <div class="companions-header">
         <div class="companions-heading-text">
           <h2 id="companions-title" class="section-title">Companion Crop Options</h2>
-          <p class="section-subtitle">
-            Click any combination to preview it across 1×1, 1×2, and 2×2 tiles.
-          </p>
         </div>
         <span id="companions-count" class="count-badge num-tabular">0 combinations</span>
       </div>

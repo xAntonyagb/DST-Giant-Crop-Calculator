@@ -2,33 +2,36 @@
   'use strict';
 
   var DEFAULT_STATE = {
-    mode: 'crop',
-    season: 'autumn',
-    focusCropId: 'asparagus',
+    season: null,
+    focusCropId: null,
     rankBy: 'focus_giants',
     densityMode: 'all',
-    nutritionMode: 'auto',
-    iconStyle: 'normal',
     selectedPairingId: null,
     equivalentOverrides: {},
     layoutVariantOverrides: {},
     companionPlotFilter: 'all',
-    companionNutrFilter: 'all',
     seedCount: null,
     companionMode: 'both'
   };
 
-  var VALID_MODES = { crop: true };
   var VALID_RANKS = { focus_giants: true, total_giants: true, per_tile: true, minimum: true };
   var VALID_DENSITIES = { all: true, classic_3x3: true };
-  var VALID_NUTRITIONS = { auto: true };
-  var VALID_ICON_STYLES = { normal: true };
   var VALID_COMP_PLOTS = { all: true, '1x1': true, '1x2': true, '2x2': true };
-  var VALID_COMP_NUTRS = { all: true, auto: true };
 
   var state = cloneState(DEFAULT_STATE);
   var initialized = false;
   var activeTippyInstances = [];
+  var delegatedTippyActive = false;
+  var seedInputTimer = null;
+  var lastRenderedState = null;
+  var cropsGridBuilt = false;
+  var secondaryGridCropId = undefined;
+  var summaryBarCropId = undefined;
+  var companionFiltersBuilt = false;
+  var companionCardsBuilt = false;
+  var lastPlotsEmpty = undefined;
+  var lastCompanionsEmpty = undefined;
+  var staticChromeHydrated = false;
 
   /**
    * Shallow-plus-map clone of application state to avoid external mutation.
@@ -37,18 +40,14 @@
    */
   function cloneState(src) {
     return {
-      mode: src.mode,
       season: src.season,
       focusCropId: src.focusCropId,
       rankBy: src.rankBy,
       densityMode: src.densityMode,
-      nutritionMode: src.nutritionMode,
-      iconStyle: src.iconStyle,
       selectedPairingId: src.selectedPairingId,
       equivalentOverrides: Object.assign({}, src.equivalentOverrides || {}),
       layoutVariantOverrides: Object.assign({}, src.layoutVariantOverrides || {}),
       companionPlotFilter: src.companionPlotFilter,
-      companionNutrFilter: src.companionNutrFilter,
       seedCount: src.seedCount === undefined ? null : src.seedCount,
       companionMode: src.companionMode === 'both' ? 'both' : 'giant'
     };
@@ -82,11 +81,11 @@
   }
 
   /**
-   * Formats a number cleanly in PT-BR (removes .0, uses comma for decimals).
+   * Formats a number cleanly (removes trailing .0, keeps 1 decimal place otherwise).
    * @param {number} val
    * @returns {string}
    */
-  function fmtNumberPt(val) {
+  function fmtNumber(val) {
     var num = Number(val);
     if (!isFinite(num)) {
       return '0';
@@ -143,13 +142,37 @@
   }
 
   /**
-   * Validates whether a pairing ID is legal under the current season, focus crop, and nutrition mode.
+   * Returns the preferred season with the highest random-seed chance for a crop.
+   * Ties preserve the order in crop.preferredSeasons.
+   * @param {Object|null} crop
+   * @returns {string|null}
+   */
+  function getDefaultSeasonForCrop(crop) {
+    if (!crop || !Array.isArray(crop.preferredSeasons) || crop.preferredSeasons.length === 0) {
+      return null;
+    }
+    var chances = crop.seedChanceBySeason || null;
+    var bestSeason = crop.preferredSeasons[0];
+    var bestChance = chances && isFinite(Number(chances[bestSeason])) ? Number(chances[bestSeason]) : -Infinity;
+    for (var i = 1; i < crop.preferredSeasons.length; i++) {
+      var sId = crop.preferredSeasons[i];
+      var ch = chances && isFinite(Number(chances[sId])) ? Number(chances[sId]) : -Infinity;
+      if (ch > bestChance) {
+        bestChance = ch;
+        bestSeason = sId;
+      }
+    }
+    return bestSeason;
+  }
+
+  /**
+   * Validates whether a pairing ID is legal under the current season and focus crop.
    * @param {string|null} pairingId
    * @param {Object} nextState
    * @returns {string|null}
    */
   function validateSelectedPairingId(pairingId, nextState) {
-    if (!pairingId) {
+    if (!pairingId || !nextState.focusCropId || !nextState.season) {
       return null;
     }
     var byId = DSTFarm.PAIRINGS_BY_ID || {};
@@ -163,7 +186,7 @@
     if (!Array.isArray(pairing.allCropIds) || pairing.allCropIds.indexOf(nextState.focusCropId) === -1) {
       return null;
     }
-    if (nextState.nutritionMode === 'auto' && !pairing.isAutoNutrient) {
+    if (!pairing.isAutoNutrient) {
       return null;
     }
     return pairingId;
@@ -181,9 +204,6 @@
     var seasons = DSTFarm.SEASONS || {};
     var next = cloneState(prev);
 
-    next.mode = 'crop';
-    next.nutritionMode = 'auto';
-    next.iconStyle = 'normal';
     if (p.rankBy !== undefined && VALID_RANKS[p.rankBy]) {
       next.rankBy = p.rankBy;
     }
@@ -200,7 +220,6 @@
     if (p.companionPlotFilter !== undefined && VALID_COMP_PLOTS[p.companionPlotFilter]) {
       next.companionPlotFilter = p.companionPlotFilter;
     }
-    next.companionNutrFilter = 'all';
     if (p.equivalentOverrides !== undefined && p.equivalentOverrides && typeof p.equivalentOverrides === 'object') {
       next.equivalentOverrides = Object.assign({}, p.equivalentOverrides);
     }
@@ -208,13 +227,19 @@
       next.layoutVariantOverrides = Object.assign({}, p.layoutVariantOverrides);
     }
 
+    var seasonClearing = p.season === null || p.season === '';
+    var cropClearing = p.focusCropId === null || p.focusCropId === '';
     var seasonRequested = p.season !== undefined && Boolean(seasons[p.season]);
     var cropRequested = p.focusCropId !== undefined && Boolean(crops[p.focusCropId]);
 
-    if (seasonRequested) {
+    if (seasonClearing) {
+      next.season = null;
+    } else if (seasonRequested) {
       next.season = p.season;
     }
-    if (cropRequested) {
+    if (cropClearing) {
+      next.focusCropId = null;
+    } else if (cropRequested) {
       next.focusCropId = p.focusCropId;
     }
 
@@ -222,36 +247,49 @@
     var cropChanged = next.focusCropId !== prev.focusCropId;
 
     // Enforce preferred-season validity between focusCropId and season
-    var focusCrop = crops[next.focusCropId];
-    var isPreferredPair =
-      focusCrop &&
-      Array.isArray(focusCrop.preferredSeasons) &&
-      focusCrop.preferredSeasons.indexOf(next.season) !== -1;
-
-    if (!isPreferredPair) {
-      if (cropRequested && !seasonRequested) {
-        // Switching focusCropId (e.g. Modo Planta): immediately auto-select its first preferred season
-        if (focusCrop && Array.isArray(focusCrop.preferredSeasons) && focusCrop.preferredSeasons.length > 0) {
-          next.season = focusCrop.preferredSeasons[0];
-          seasonChanged = next.season !== prev.season;
-        }
-      } else if (seasonRequested && !cropRequested) {
-        // Switching season (e.g. Modo Estação): select first alphabetical preferred crop of newSeason
-        var prefCrops = getPreferredCropsForSeason(next.season);
-        if (prefCrops.length > 0) {
-          next.focusCropId = prefCrops[0].id;
+    var focusCrop = next.focusCropId ? crops[next.focusCropId] : null;
+    if (!focusCrop) {
+      if (seasonRequested && !cropClearing) {
+        // Switching season without a focus crop: select first alphabetical preferred crop of the season
+        var prefCropsOnly = getPreferredCropsForSeason(next.season);
+        if (prefCropsOnly.length > 0) {
+          next.focusCropId = prefCropsOnly[0].id;
+          focusCrop = crops[next.focusCropId];
           cropChanged = next.focusCropId !== prev.focusCropId;
+        } else {
+          next.season = null;
+          seasonChanged = next.season !== prev.season;
         }
       } else {
-        // Both passed together or fallback repair
-        if (next.mode === 'crop' && focusCrop && focusCrop.preferredSeasons && focusCrop.preferredSeasons.length > 0) {
-          next.season = focusCrop.preferredSeasons[0];
-          seasonChanged = next.season !== prev.season;
-        } else {
-          var fallbackCrops = getPreferredCropsForSeason(next.season);
-          if (fallbackCrops.length > 0) {
-            next.focusCropId = fallbackCrops[0].id;
+        // Stay unselected until user picks a focus crop
+        next.season = null;
+        seasonChanged = next.season !== prev.season;
+      }
+    } else {
+      var isPreferredPair =
+        Array.isArray(focusCrop.preferredSeasons) &&
+        focusCrop.preferredSeasons.indexOf(next.season) !== -1;
+
+      if (!isPreferredPair) {
+        if (cropRequested && !seasonRequested) {
+          // Switching focusCropId: auto-select its preferred season with highest seed chance
+          var defaultCropSeason = getDefaultSeasonForCrop(focusCrop);
+          if (defaultCropSeason) {
+            next.season = defaultCropSeason;
+            seasonChanged = next.season !== prev.season;
+          }
+        } else if (seasonRequested && !cropRequested) {
+          // Switching season: select first alphabetical preferred crop of the new season
+          var prefCrops = getPreferredCropsForSeason(next.season);
+          if (prefCrops.length > 0) {
+            next.focusCropId = prefCrops[0].id;
             cropChanged = next.focusCropId !== prev.focusCropId;
+          }
+        } else {
+          var fallbackCropSeason = getDefaultSeasonForCrop(focusCrop);
+          if (fallbackCropSeason) {
+            next.season = fallbackCropSeason;
+            seasonChanged = next.season !== prev.season;
           }
         }
       }
@@ -275,21 +313,9 @@
       next.selectedPairingId = p.selectedPairingId;
     }
 
-    // Toggling nutritionMode back to 'auto'
-    if (next.nutritionMode === 'auto' && prev.nutritionMode !== 'auto') {
-      next.companionNutrFilter = 'all';
-      if (next.selectedPairingId) {
-        var activeP = (DSTFarm.PAIRINGS_BY_ID && DSTFarm.PAIRINGS_BY_ID[next.selectedPairingId]) || (DSTFarm.RELAXED_PAIRINGS_BY_ID && DSTFarm.RELAXED_PAIRINGS_BY_ID[next.selectedPairingId]);
-        if (!activeP || !activeP.isAutoNutrient) {
-          next.selectedPairingId = null;
-        }
-      }
-    }
-
-    // Changing rankBy, nutritionMode, or densityMode clears layoutVariantOverrides so fresh valid variants are chosen
+    // Changing rankBy, densityMode, seedCount, or companionMode clears layoutVariantOverrides so fresh valid variants are chosen
     if (
       next.rankBy !== prev.rankBy ||
-      next.nutritionMode !== prev.nutritionMode ||
       next.densityMode !== prev.densityMode ||
       next.seedCount !== prev.seedCount ||
       next.companionMode !== prev.companionMode
@@ -336,30 +362,121 @@
     activeTippyInstances = remaining;
   }
 
+  function shallowMapsEqual(a, b) {
+    var objA = a || {};
+    var objB = b || {};
+    var keysA = Object.keys(objA);
+    var keysB = Object.keys(objB);
+    if (keysA.length !== keysB.length) {
+      return false;
+    }
+    for (var i = 0; i < keysA.length; i++) {
+      var k = keysA[i];
+      if (objA[k] !== objB[k]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hideActiveTippies() {
+    if (typeof window.tippy === 'function' && typeof window.tippy.hideAll === 'function') {
+      try {
+        window.tippy.hideAll({ duration: 0 });
+      } catch (_err) {
+        // Safe silent fallback
+      }
+    }
+  }
+
+  function initDelegatedTippy() {
+    if (delegatedTippyActive) {
+      return true;
+    }
+    if (
+      !document.body ||
+      typeof window.tippy !== 'function' ||
+      typeof window.tippy.delegate !== 'function'
+    ) {
+      return false;
+    }
+    try {
+      window.tippy.delegate(document.body, {
+        target: '[data-tippy-content]',
+        theme: 'dst-parchment',
+        delay: [140, 50],
+        maxWidth: 290,
+        allowHTML: true,
+        content: function (reference) {
+          return (reference && reference.getAttribute && reference.getAttribute('data-tippy-content')) || '';
+        },
+        onShow: function (instance) {
+          var ref = instance && instance.reference;
+          if (!ref || ref.isConnected === false || !ref.hasAttribute('data-tippy-content')) {
+            return false;
+          }
+          var html = ref.getAttribute('data-tippy-content') || '';
+          if (!html) {
+            return false;
+          }
+          if (ref.hasAttribute('title')) {
+            ref.dataset.nativeTitle = ref.getAttribute('title');
+            ref.removeAttribute('title');
+          }
+          instance.setContent(html);
+        },
+        appendTo: function () {
+          return document.body;
+        }
+      });
+      delegatedTippyActive = true;
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function hydrateIcons(root) {
+    if (typeof window.lucide === 'undefined' || typeof window.lucide.createIcons !== 'function') {
+      return;
+    }
+    if (root && root !== document && typeof root.querySelector === 'function' && !root.querySelector('i[data-lucide]')) {
+      return;
+    }
+    try {
+      window.lucide.createIcons({
+        root: root,
+        attrs: { 'stroke-width': 2.1 }
+      });
+    } catch (_err) {
+      try {
+        window.lucide.createIcons({ attrs: { 'stroke-width': 2.1 } });
+      } catch (_err2) {
+        // Safe silent fallback
+      }
+    }
+  }
+
   /**
    * Hydrates Lucide icons and Tippy tooltips cleanly inside rootEl (with offline fallbacks).
+   * Uses a single lazy tippy.delegate listener on document.body when available.
    * @param {Document|HTMLElement} [rootEl]
    */
   function hydrateChrome(rootEl) {
     var root = rootEl || document;
 
-    // 1. Lucide icons hydration (safe offline guard)
-    if (typeof window.lucide !== 'undefined' && typeof window.lucide.createIcons === 'function') {
-      try {
-        window.lucide.createIcons({
-          root: root,
-          attrs: { 'stroke-width': 2.1 }
-        });
-      } catch (_err) {
-        try {
-          window.lucide.createIcons({ attrs: { 'stroke-width': 2.1 } });
-        } catch (_err2) {
-          // Safe silent fallback
-        }
-      }
+    // 1. Lucide icons hydration (safe offline guard, skips subtrees without placeholders)
+    hydrateIcons(root);
+
+    // 2. Tippy tooltips: prefer single delegated lazy instance on document.body
+    if (delegatedTippyActive) {
+      return;
+    }
+    if (initDelegatedTippy()) {
+      return;
     }
 
-    // 2. Tippy tooltips (destroy previous instances first to prevent leaks/stuck popups)
+    // Fallback: destroy previous per-node instances and bind inside root only
     destroyTippiesIn(root);
     if (!root || typeof root.querySelectorAll !== 'function') {
       return;
@@ -414,6 +531,13 @@
    * Rendering Helpers — Pickers & Focus Summary
    * ========================================================================= */
 
+  function getFoodTypeLabel(crop) {
+    if (!crop || !crop.foodType) {
+      return '';
+    }
+    return crop.foodType === 'fruit' ? 'Fruit' : 'Vegetable';
+  }
+
   function buildCropPickerTooltip(crop) {
     var n = crop.nutrientsPerStage || { G: 0, C: 0, M: 0 };
     var seasonsMap = DSTFarm.SEASONS || {};
@@ -421,13 +545,29 @@
       return seasonsMap[sId] ? (seasonsMap[sId].nameEn || seasonsMap[sId].namePt) : sId;
     });
     var waterLabel = crop.water && crop.water.labelPt ? String(crop.water.labelPt) : 'Medium';
+    var waterTier = crop.water && crop.water.tier ? String(crop.water.tier) : 'medium';
+    var typeLabel = getFoodTypeLabel(crop);
+
+    var seedIconHtml =
+      DSTFarm.GridRenderer && typeof DSTFarm.GridRenderer.renderCropImgHtml === 'function'
+        ? DSTFarm.GridRenderer.renderCropImgHtml(crop.id, {
+            iconStyle: 'seed',
+            className: 'tip-seed-icon',
+            sizePx: 16,
+            eager: true,
+            decorative: true
+          })
+        : '';
 
     return (
       '<div class="tip-crop">' +
-      '<div class="tip-title"><strong>' + esc(crop.nameEn) + '</strong></div>' +
-      '<div class="tip-row">Seed: <span>' + esc(crop.seedNameEn || '') + '</span></div>' +
-      '<div class="tip-row tip-nutr num-tabular">Nutrients: ' + DSTFarm.GridRenderer.renderNutrientIconsInlineHtml(n) + '</div>' +
-      '<div class="tip-row">Water: <strong>' + esc(waterLabel) + '</strong></div>' +
+      '<div class="tip-title tip-title-stack">' +
+      '<strong>' + esc(crop.nameEn) + '</strong>' +
+      (typeLabel ? '<span class="tip-subtitle">' + esc(typeLabel) + '</span>' : '') +
+      '</div>' +
+      '<div class="tip-row tip-seed-row"><span>Seed:</span>' + seedIconHtml + '<span>' + esc(crop.seedNameEn || '') + '</span></div>' +
+      '<div class="tip-row tip-nutr"><span>Nutrients:</span>' + DSTFarm.GridRenderer.renderNutrientIconsInlineHtml(n) + '</div>' +
+      '<div class="tip-row">Water: <strong class="tip-water is-' + esc(waterTier) + '">' + esc(waterLabel) + '</strong></div>' +
       '<div class="tip-row">Seasons: ' + esc(prefNames.join(', ')) + '</div>' +
       '</div>'
     );
@@ -493,7 +633,49 @@
     );
   }
 
-  function renderSeasonButtonsHtml(mode, focusCrop) {
+  function buildSeasonTooltipHtml(focusCrop, seasonObj, isPreferred) {
+    var sId = seasonObj.id;
+    var sName = seasonObj.nameEn || seasonObj.namePt || sId;
+    var chanceMap = focusCrop && focusCrop.seedChanceBySeason ? focusCrop.seedChanceBySeason : null;
+    var chanceVal = chanceMap ? Number(chanceMap[sId]) : NaN;
+    var chanceStr = isFinite(chanceVal) ? fmtNumber(chanceVal) + '%' : null;
+    var seedName = (focusCrop && focusCrop.seedNameEn) || 'Seeds';
+    var GR = DSTFarm.GridRenderer;
+
+    var seedIconHtml =
+      focusCrop && GR && typeof GR.renderCropImgHtml === 'function'
+        ? GR.renderCropImgHtml(focusCrop.id, {
+            iconStyle: 'seed',
+            className: 'tip-seed-icon',
+            sizePx: 16,
+            eager: true,
+            decorative: true
+          })
+        : '';
+
+    var chanceRow = chanceStr
+      ? '<div class="tip-row tip-seed-chance">' +
+        '<span>Random seed &rarr;</span>' +
+        seedIconHtml +
+        '<span>' + esc(seedName) + ':</span>' +
+        '<strong class="num-tabular">' + esc(chanceStr) + '</strong>' +
+        '</div>'
+      : '';
+
+    var statusRow = isPreferred
+      ? '<div class="tip-row">Preferred season (2× growth speed, no season stress).</div>'
+      : '<div class="tip-row">Off-season: adds +1 stress per stage (4 total), preventing giant crops and halving growth speed.</div>';
+
+    return (
+      '<div class="tip-season">' +
+      '<div class="tip-title"><strong>' + esc(focusCrop ? focusCrop.nameEn : 'Crop') + ' — ' + esc(sName) + '</strong></div>' +
+      statusRow +
+      chanceRow +
+      '</div>'
+    );
+  }
+
+  function renderSeasonButtonsHtml(focusCrop) {
     var seasonList = DSTFarm.SEASON_LIST || ['autumn', 'winter', 'spring', 'summer'];
     var seasonsMap = DSTFarm.SEASONS || {};
     var GR = DSTFarm.GridRenderer;
@@ -506,18 +688,31 @@
         continue;
       }
 
-      var iconHtml = GR.renderAssetImgHtml(season.iconUrl, {
-        alt: '',
+      var iconHtml = GR.renderSeasonIconHtml(sId, {
         className: 'season-btn-icon',
-        sizePx: 34,
-        mono: season.fallbackGlyph || sId.slice(0, 2).toUpperCase(),
-        color: season.color,
-        eager: true,
-        decorative: true
+        sizePx: 34
       });
 
-      var isPreferred = focusCrop && Array.isArray(focusCrop.preferredSeasons) && focusCrop.preferredSeasons.indexOf(sId) !== -1;
+      if (!focusCrop) {
+        var pickCropTip = 'Select a focus crop in step 1 to unlock its preferred seasons.';
+        html +=
+          '<button type="button"' +
+          ' class="season-btn is-offseason is-awaiting-crop"' +
+          ' data-season="' + esc(sId) + '"' +
+          ' aria-disabled="true"' +
+          ' tabindex="0"' +
+          ' data-tippy-content="' + esc(pickCropTip) + '">' +
+          iconHtml +
+          '<span class="season-btn-body">' +
+          '<span class="season-btn-pt">' + esc(season.nameEn) + '</span>' +
+          '</span>' +
+          '</button>';
+        continue;
+      }
+
+      var isPreferred = Array.isArray(focusCrop.preferredSeasons) && focusCrop.preferredSeasons.indexOf(sId) !== -1;
       var isActivePref = isPreferred && state.season === sId;
+      var seasonTip = buildSeasonTooltipHtml(focusCrop, season, isPreferred);
 
       if (isPreferred) {
         html +=
@@ -525,7 +720,7 @@
           ' class="season-btn is-preferred' + (isActivePref ? ' is-active' : '') + '"' +
           ' data-season="' + esc(sId) + '"' +
           ' aria-pressed="' + (isActivePref ? 'true' : 'false') + '"' +
-          ' style="--season-accent: ' + esc(season.color) + ';">' +
+          ' data-tippy-content="' + esc(seasonTip) + '">' +
           iconHtml +
           '<span class="season-btn-body">' +
           '<span class="season-btn-pt">' + esc(season.nameEn) + '</span>' +
@@ -533,18 +728,13 @@
           '<span class="season-btn-badge">Preferred</span>' +
           '</button>';
       } else {
-        var offTip =
-          '<strong>' + esc(focusCrop ? focusCrop.nameEn : 'This crop') + '</strong> does not prefer ' +
-          esc(season.nameEn) + '. Planting off-season adds +1 stress at each of the 4 stages ' +
-          '(4 total stress), preventing giant crops and halving growth speed.';
         html +=
           '<button type="button"' +
           ' class="season-btn is-offseason"' +
           ' data-season="' + esc(sId) + '"' +
           ' aria-disabled="true"' +
           ' tabindex="0"' +
-          ' style="--season-accent: ' + esc(season.color) + ';"' +
-          ' data-tippy-content="' + esc(offTip) + '">' +
+          ' data-tippy-content="' + esc(seasonTip) + '">' +
           iconHtml +
           '<span class="season-btn-body">' +
           '<span class="season-btn-pt">' + esc(season.nameEn) + '</span>' +
@@ -566,6 +756,8 @@
       var isActive = crop.id === state.focusCropId;
       var tipHtml = buildCropPickerTooltip(crop);
 
+      var typeLabel = getFoodTypeLabel(crop);
+
       html +=
         '<button type="button"' +
         ' class="crop-btn' + (isActive ? ' is-active' : '') + '"' +
@@ -575,14 +767,15 @@
         GR.renderCropImgHtml(crop.id, {
           iconStyle: 'normal',
           className: 'crop-btn-icon',
-          sizePx: 34,
+          sizePx: 44,
           eager: true,
           decorative: true
         }) +
         '<span class="crop-btn-names">' +
         '<span class="crop-btn-pt">' + esc(crop.nameEn) + '</span>' +
-        '<span class="crop-btn-meta">' + renderMiniNutrientBarHtml(crop) + '</span>' +
-        '<span class="crop-btn-meta">' + renderSeasonDotsHtml(crop) + '</span>' +
+        (typeLabel ? '<span class="crop-btn-type">' + esc(typeLabel) + '</span>' : '') +
+        '<span class="crop-btn-meta is-nutr">' + renderMiniNutrientBarHtml(crop) + '</span>' +
+        '<span class="crop-btn-meta is-seasons">' + renderSeasonDotsHtml(crop) + '</span>' +
         '</span>' +
         '</button>';
     }
@@ -590,35 +783,88 @@
     return html;
   }
 
-  function renderSelectionPanel() {
+  function syncCropSelection() {
+    var primaryGrid = document.getElementById('primary-step-grid');
+    if (!primaryGrid) {
+      return;
+    }
+    var buttons = primaryGrid.querySelectorAll('.crop-btn[data-crop]');
+    for (var i = 0; i < buttons.length; i++) {
+      var btn = buttons[i];
+      var isMatch = btn.getAttribute('data-crop') === state.focusCropId;
+      btn.classList.toggle('is-active', isMatch);
+      btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+    }
+  }
+
+  function syncSeasonSelection() {
+    var secondaryGrid = document.getElementById('secondary-step-grid');
+    if (!secondaryGrid) {
+      return;
+    }
+    var buttons = secondaryGrid.querySelectorAll('.season-btn.is-preferred[data-season]');
+    for (var i = 0; i < buttons.length; i++) {
+      var btn = buttons[i];
+      var isMatch = btn.getAttribute('data-season') === state.season;
+      btn.classList.toggle('is-active', isMatch);
+      btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+    }
+  }
+
+  function renderSelectionPanel(changedRoots) {
     var primaryLabel = document.getElementById('primary-step-label');
     var primaryGrid = document.getElementById('primary-step-grid');
     var secondaryLabel = document.getElementById('secondary-step-label');
     var secondaryGrid = document.getElementById('secondary-step-grid');
 
-    var focusCrop = DSTFarm.CROPS[state.focusCropId];
+    var focusCrop = state.focusCropId ? DSTFarm.CROPS[state.focusCropId] : null;
     var allCrops = Array.isArray(DSTFarm.CROP_LIST) ? DSTFarm.CROP_LIST : [];
 
-    if (primaryLabel) primaryLabel.textContent = '1. Choose Focus Crop';
-    if (primaryGrid) {
-      primaryGrid.className = 'picker-grid is-crop-grid';
-      primaryGrid.innerHTML = renderCropButtonsHtml(allCrops);
+    if (!cropsGridBuilt) {
+      if (primaryLabel) primaryLabel.textContent = '1. Choose Focus Crop';
+      if (primaryGrid) {
+        primaryGrid.className = 'picker-grid is-crop-grid';
+        primaryGrid.innerHTML = renderCropButtonsHtml(allCrops);
+        if (changedRoots) changedRoots.push(primaryGrid);
+      }
+      cropsGridBuilt = true;
+    } else {
+      syncCropSelection();
     }
 
-    if (secondaryLabel) secondaryLabel.textContent = '2. Choose Preferred Season';
-    if (secondaryGrid) {
-      secondaryGrid.className = 'picker-grid is-season-grid';
-      secondaryGrid.innerHTML = renderSeasonButtonsHtml('crop', focusCrop);
+    if (secondaryGridCropId !== state.focusCropId) {
+      if (secondaryLabel) secondaryLabel.textContent = '2. Choose Preferred Season';
+      if (secondaryGrid) {
+        if (!delegatedTippyActive) destroyTippiesIn(secondaryGrid);
+        secondaryGrid.className = 'picker-grid is-season-grid';
+        secondaryGrid.innerHTML = renderSeasonButtonsHtml(focusCrop);
+        if (changedRoots) changedRoots.push(secondaryGrid);
+      }
+      secondaryGridCropId = state.focusCropId;
+    } else {
+      syncSeasonSelection();
     }
 
-    renderFocusSummaryBar(focusCrop);
+    if (summaryBarCropId !== state.focusCropId) {
+      var bar = document.getElementById('focus-summary-bar');
+      if (bar && !delegatedTippyActive) destroyTippiesIn(bar);
+      renderFocusSummaryBar(focusCrop);
+      if (bar && focusCrop && changedRoots) changedRoots.push(bar);
+      summaryBarCropId = state.focusCropId;
+    }
   }
 
   function renderFocusSummaryBar(crop) {
     var bar = document.getElementById('focus-summary-bar');
-    if (!bar || !crop) {
+    if (!bar) {
       return;
     }
+    if (!crop) {
+      bar.classList.add('is-hidden');
+      bar.innerHTML = '';
+      return;
+    }
+    bar.classList.remove('is-hidden');
     var GR = DSTFarm.GridRenderer;
     var nutrients = DSTFarm.NUTRIENTS || {};
     var seasonsMap = DSTFarm.SEASONS || {};
@@ -682,40 +928,44 @@
       var sObj = seasonsMap[sId];
       if (!sObj) continue;
       var isPref = Array.isArray(crop.preferredSeasons) && crop.preferredSeasons.indexOf(sId) !== -1;
-      var isCurrent = state.season === sId;
+      var chipTip = buildSeasonTooltipHtml(crop, sObj, isPref);
       seasonChipsHtml +=
         '<span class="season-chip' +
         (isPref ? ' is-preferred' : '') +
-        (isCurrent ? ' is-active' : '') +
         '" data-season="' + esc(sId) + '"' +
-        ' data-tippy-content="' + esc(sObj.nameEn + ': ' + (isPref ? 'Preferred season' : 'Off-season')) + '">' +
-        GR.renderAssetImgHtml(sObj.iconUrl, {
-          alt: '',
+        ' data-tippy-content="' + esc(chipTip) + '">' +
+        GR.renderSeasonIconHtml(sId, {
           className: 'season-chip-icon',
-          sizePx: 15,
-          mono: sObj.fallbackGlyph || sId.slice(0, 2).toUpperCase(),
-          color: sObj.color,
-          eager: true,
-          decorative: true
+          sizePx: 18
         }) +
         '<span>' + esc(sObj.shortPt || sObj.nameEn) + '</span>' +
         '</span>';
     }
 
     var seedName = crop.seedNameEn || 'Seeds';
+    var typeLabel = getFoodTypeLabel(crop);
 
     bar.innerHTML =
       '<div class="focus-crop-identity">' +
       GR.renderCropImgHtml(crop.id, {
         iconStyle: 'normal',
         className: 'focus-crop-icon is-primary',
-        sizePx: 44,
+        sizePx: 54,
         eager: true,
         alt: crop.nameEn
       }) +
       '<div class="focus-crop-titles">' +
       '<span class="focus-crop-pt">' + esc(crop.nameEn) + '</span>' +
-      '<span class="focus-seed-name">Seed: ' + esc(seedName) + '</span>' +
+      (typeLabel ? '<span class="focus-crop-type">' + esc(typeLabel) + '</span>' : '') +
+      '<span class="focus-seed-name">Seed: ' +
+      GR.renderCropImgHtml(crop.id, {
+        iconStyle: 'seed',
+        className: 'focus-seed-icon',
+        sizePx: 16,
+        eager: true,
+        decorative: true
+      }) +
+      '<span>' + esc(seedName) + '</span></span>' +
       '</div>' +
       '</div>' +
       '<div class="focus-crop-chips">' +
@@ -743,20 +993,56 @@
     }
   }
 
+  var CROP_PLURAL_LABELS = {
+    asparagus: 'asparagus',
+    carrot: 'carrots',
+    corn: 'corn',
+    dragon_fruit: 'dragon fruits',
+    durian: 'durians',
+    eggplant: 'eggplants',
+    garlic: 'garlic',
+    onion: 'onions',
+    pepper: 'peppers',
+    pomegranate: 'pomegranates',
+    potato: 'potatoes',
+    pumpkin: 'pumpkins',
+    toma_root: 'toma roots',
+    watermelon: 'watermelons'
+  };
+
+  function getCropPluralLabel(crop) {
+    if (!crop) return 'crops';
+    if (CROP_PLURAL_LABELS[crop.id]) return CROP_PLURAL_LABELS[crop.id];
+    return String(crop.nameEn || 'crops').toLowerCase();
+  }
+
   function renderToolbar() {
     syncPillGroup('rank-controls', 'data-rank', state.rankBy);
     syncPillGroup('density-controls', 'data-density', state.densityMode);
     syncPillGroup('companion-mode-controls', 'data-companion-mode', state.companionMode);
 
     var seedInput = document.getElementById('seed-count');
-    if (seedInput && document.activeElement !== seedInput) {
-      seedInput.value = state.seedCount === null ? '' : String(state.seedCount);
+    var isMinMode = state.rankBy === 'minimum';
+    var fc = DSTFarm.CROPS && state.focusCropId ? DSTFarm.CROPS[state.focusCropId] : null;
+    var seedWord = fc && fc.seedNameEn ? fc.seedNameEn : 'seeds of the focus crop';
+    var cropPlural = getCropPluralLabel(fc);
+    if (seedInput) {
+      seedInput.placeholder = isMinMode ? '1' : 'any';
+      if (document.activeElement !== seedInput) {
+        seedInput.value = state.seedCount === null ? '' : String(state.seedCount);
+      }
+      var seedWrap = typeof seedInput.closest === 'function' ? seedInput.closest('.seed-input-wrap') : null;
+      if (seedWrap) {
+        seedWrap.title = isMinMode
+          ? 'Minimum number of giant ' + cropPlural + ' you want to grow. Leave empty for 1.'
+          : 'How many ' + seedWord + ' you have available to plant. Designs needing more are hidden.';
+      }
     }
     var seedLabel = document.getElementById('seed-count-label');
-    var fc = DSTFarm.CROPS && DSTFarm.CROPS[state.focusCropId];
     if (seedLabel) {
-      var seedWord = fc && fc.seedNameEn ? fc.seedNameEn : 'Seeds';
-      seedLabel.textContent = state.rankBy === 'minimum' ? 'Focus giants wanted' : seedWord + ' you have';
+      seedLabel.textContent = isMinMode
+        ? 'Minimum giant ' + cropPlural
+        : 'Seeds available to plant';
     }
   }
 
@@ -771,6 +1057,7 @@
     var banner = document.getElementById('preview-banner');
     var textEl = document.getElementById('preview-banner-text');
     var unlock10Btn = document.getElementById('btn-preview-unlock-10mound');
+    var clearSeedsBtn = document.getElementById('btn-preview-clear-seeds');
     if (!banner || !textEl) {
       return;
     }
@@ -797,24 +1084,46 @@
         (!plots['1x1'] || !plots['1x1'].available) &&
         (!plots['1x2'] || !plots['1x2'].available) &&
         (!plots['2x2'] || !plots['2x2'].available);
-      var blockedByClassic3x3 = Boolean(allPlotsUnavailable && state.densityMode === 'classic_3x3');
+      var blockedBySeeds = Boolean(
+        allPlotsUnavailable &&
+        state.seedCount !== null &&
+        ((plots['1x1'] && plots['1x1'].seedBlock) ||
+          (plots['1x2'] && plots['1x2'].seedBlock) ||
+          (plots['2x2'] && plots['2x2'].seedBlock))
+      );
+      var blockedByClassic3x3 = Boolean(
+        allPlotsUnavailable &&
+        !blockedBySeeds &&
+        state.densityMode === 'classic_3x3'
+      );
 
-      var warnHtml = blockedByClassic3x3
-        ? ' <span class="preview-banner-warn">• Requires 10 mounds/tile (hidden in Classic 3×3)</span>'
-        : '';
+      var relaxedNote = pairing.isRelaxed ? ' <span>(includes regular companions)</span>' : '';
+      var warnHtml = '';
+      if (blockedBySeeds) {
+        warnHtml = ' <span class="preview-banner-warn">• Hidden by seed limit</span>';
+      } else if (blockedByClassic3x3) {
+        warnHtml = ' <span class="preview-banner-warn">• Requires 10 mounds/tile (hidden in Classic 3×3)</span>';
+      }
 
       textEl.innerHTML =
         'Previewing combo <strong class="num-tabular">' + esc(pairing.ratio) + '</strong>: ' +
         '<span>' + esc(comboParts.join(' + ')) + '</span>' +
+        relaxedNote +
         warnHtml;
 
       if (unlock10Btn) {
         unlock10Btn.classList.toggle('is-hidden', !blockedByClassic3x3);
       }
+      if (clearSeedsBtn) {
+        clearSeedsBtn.classList.toggle('is-hidden', !blockedBySeeds);
+      }
       banner.classList.remove('is-hidden');
     } else {
       if (unlock10Btn) {
         unlock10Btn.classList.add('is-hidden');
+      }
+      if (clearSeedsBtn) {
+        clearSeedsBtn.classList.add('is-hidden');
       }
       banner.classList.add('is-hidden');
     }
@@ -823,25 +1132,6 @@
   /* =========================================================================
    * Simultaneous 3-Plot Stage (1×1, 1×2, 2×2)
    * ========================================================================= */
-
-  function buildNutritionTooltipHtml(nutrition) {
-    if (!nutrition) {
-      return 'Nutrient balance verified per tile.';
-    }
-    var pt4 = nutrition.perTile4Stages || { G: 0, C: 0, M: 0 };
-    var tileSummary =
-      '<div class="tip-row num-tabular">Balance/tile (4 stages): ' +
-      'G ' + esc(fmtSigned(pt4.G)) + ' / C ' + esc(fmtSigned(pt4.C)) + ' / M ' + esc(fmtSigned(pt4.M)) +
-      '</div>';
-
-    return (
-      '<div class="tip-nutr-box">' +
-      '<div class="tip-title"><strong>Zero Fertilizer (Auto-Nutrient)</strong></div>' +
-      '<div class="tip-row">All crops in this tile balance G, C, and M to zero every stage.</div>' +
-      tileSummary +
-      '</div>'
-    );
-  }
 
   function renderVariantSwitcherHtml(evalData, plotSize) {
     var variants = evalData && Array.isArray(evalData.availableVariants) ? evalData.availableVariants : [];
@@ -965,12 +1255,12 @@
         ? GR.renderDualCropBarHtml(ra.options, {
             className: 'legend-dual-bar',
             iconStyle: ra.isGiant !== false ? 'giant' : 'normal',
-            sizePx: 20
+            sizePx: 24
           })
         : GR.renderCropImgHtml(ra.cropId, {
             iconStyle: ra.isGiant !== false ? 'giant' : 'normal',
             className: 'legend-crop-img',
-            sizePx: 26,
+            sizePx: 34,
             eager: true,
             decorative: true
           });
@@ -1008,28 +1298,15 @@
     var spec = (DSTFarm.PLOT_SPECS && DSTFarm.PLOT_SPECS[plotSize]) || { label: plotSize, tileCount: 1 };
     var layout = evalData.layout || {};
     var pairing = evalData.pairing || {};
-    var nutrition = evalData.nutrition || { isAutoNutrient: true };
     var focusCrop = DSTFarm.CROPS[state.focusCropId] || { namePt: state.focusCropId, shortPt: state.focusCropId };
 
-    var tileCount = layout.tileCount || spec.tileCount;
-    var tileWord = tileCount === 1 ? 'tile' : 'tiles';
     var badgeHtml = isWinner
-      ? '<span class="status-badge is-winner"><i data-lucide="trophy" aria-hidden="true"></i><span>BEST DESIGN</span></span>'
-      : '<span class="status-badge is-suggestion"><i data-lucide="sparkles" aria-hidden="true"></i><span>SUGGESTION</span></span>';
+      ? '<span class="status-badge is-winner" role="img" aria-label="Best design" title="Best design"><i data-lucide="trophy" aria-hidden="true"></i></span>'
+      : '';
 
     var ratioTip =
       'Ratio <strong>' + esc(pairing.ratio) + '</strong>' +
       (layout.gridLabelPt ? ' — ' + esc(layout.gridLabelPt) : '');
-
-    var tilingBadgeHtml =
-      layout.isTiled && layout.tilingLabelPt
-        ? '<span class="tiling-badge" data-tippy-content="Native pattern repeated identically to fill the tiles while keeping nutrient balance per tile.">' +
-          '<i data-lucide="layout-grid" aria-hidden="true"></i>' +
-          '<span>' + esc(layout.tilingLabelPt) + '</span>' +
-          '</span>'
-        : '';
-
-    var nutrBadgeHtml = '';
 
     var avgFocusCrops = evalData.avgHarvestCrops !== undefined ? evalData.avgHarvestCrops : evalData.focusGiants * 2.75;
     var avgFocusSeeds = evalData.avgHarvestSeeds !== undefined ? evalData.avgHarvestSeeds : evalData.focusGiants * 2.25;
@@ -1050,17 +1327,17 @@
       '<div class="kpi-box is-highlight">' +
       '<span class="kpi-label">Focus • ' + esc(focusCrop.nameEn || focusCrop.shortPt || focusCrop.namePt) + '</span>' +
       '<strong class="kpi-value num-tabular">' + esc(evalData.focusGiants + '×') + '</strong>' +
-      '<span class="kpi-sub num-tabular"><span class="kpi-sub-item">~' + esc(fmtNumberPt(avgFocusCrops)) + ' crops</span> <span class="kpi-sub-sep" aria-hidden="true">/</span> <span class="kpi-sub-item">~' + esc(fmtNumberPt(avgFocusSeeds)) + ' seeds</span></span>' +
+      '<span class="kpi-sub num-tabular"><span class="kpi-sub-item">~' + esc(fmtNumber(avgFocusCrops)) + ' crops</span> <span class="kpi-sub-sep" aria-hidden="true">/</span> <span class="kpi-sub-item">~' + esc(fmtNumber(avgFocusSeeds)) + ' seeds</span></span>' +
       '</div>' +
       '<div class="kpi-box">' +
       '<span class="kpi-label">Total Giants</span>' +
       '<strong class="kpi-value num-tabular">' + evalData.totalGiants + '</strong>' +
-      '<span class="kpi-sub num-tabular">~' + esc(fmtNumberPt(avgTotalCrops)) + ' crops</span>' +
+      '<span class="kpi-sub num-tabular">~' + esc(fmtNumber(avgTotalCrops)) + ' crops</span>' +
       '</div>' +
       '<div class="kpi-box">' +
       '<span class="kpi-label">Yield / Tile</span>' +
-      '<strong class="kpi-value num-tabular">' + esc(fmtNumberPt(evalData.totalPerTile)) + '<span class="kpi-unit">/tile</span></strong>' +
-      '<span class="kpi-sub num-tabular">' + esc(fmtNumberPt(evalData.focusPerTile)) + ' focus/tile</span>' +
+      '<strong class="kpi-value num-tabular">' + esc(fmtNumber(evalData.totalPerTile)) + '<span class="kpi-unit">/tile</span></strong>' +
+      '<span class="kpi-sub num-tabular">' + esc(fmtNumber(evalData.focusPerTile)) + ' focus/tile</span>' +
       '</div>' +
       '</div>' +
 
@@ -1070,8 +1347,6 @@
 
       '<div class="plot-meta-row">' +
       '<span class="ratio-badge num-tabular" data-tippy-content="' + esc(ratioTip) + '">' + esc(pairing.ratio) + '</span>' +
-      tilingBadgeHtml +
-      nutrBadgeHtml +
       renderVariantSwitcherHtml(evalData, plotSize) +
       '</div>' +
 
@@ -1083,7 +1358,6 @@
   function renderUnavailablePlotCardHtml(evalData, plotSize) {
     var GR = DSTFarm.GridRenderer;
     var spec = (DSTFarm.PLOT_SPECS && DSTFarm.PLOT_SPECS[plotSize]) || { label: plotSize, tileCount: 1 };
-    var tileWord = spec.tileCount === 1 ? 'tile' : 'tiles';
     var reason =
       (evalData && evalData.unavailableReason) ||
       'No compatible zero-fertilizer combination fits this tile size with the current filters.';
@@ -1095,7 +1369,7 @@
       unlockBtnHtml =
         '<button type="button" class="btn-unlock" data-action="unlock" data-unlock="enable_10mound">' +
         '<i data-lucide="sparkles" aria-hidden="true"></i>' +
-        '<span>Unlock 10 mounds/tile layouts</span>' +
+        '<span>Unlock 10 mounds/tile</span>' +
         '</button>';
     }
 
@@ -1105,7 +1379,6 @@
       '<h3 class="plot-size-title">' + spec.tileCount + ' ' + (spec.tileCount === 1 ? 'Tile' : 'Tiles') + '</h3>' +
       '<span class="plot-density-meta num-tabular">' + esc(spec.label) + '</span>' +
       '</div>' +
-      '<span class="status-badge is-unavailable"><i data-lucide="x" aria-hidden="true"></i><span>UNAVAILABLE</span></span>' +
       '</header>' +
 
       '<div class="unavailable-content">' +
@@ -1122,25 +1395,43 @@
     );
   }
 
+  function renderEmptyPlotCardHtml(plotSize) {
+    var GR = DSTFarm.GridRenderer;
+    var spec = (DSTFarm.PLOT_SPECS && DSTFarm.PLOT_SPECS[plotSize]) || { label: plotSize, tileCount: 1 };
+
+    return (
+      '<header class="plot-card-header">' +
+      '<div class="plot-title-group">' +
+      '<h3 class="plot-size-title">' + spec.tileCount + ' ' + (spec.tileCount === 1 ? 'Tile' : 'Tiles') + '</h3>' +
+      '<span class="plot-density-meta num-tabular">' + esc(spec.label) + '</span>' +
+      '</div>' +
+      '<span class="status-badge is-empty"><i data-lucide="sprout" aria-hidden="true"></i><span>SELECT CROP</span></span>' +
+      '</header>' +
+
+      '<div class="empty-plot-content">' +
+      '<div class="plot-stage is-empty-stage">' +
+      GR.renderUnavailableSoilSilhouetteHtml(plotSize, { showStamp: false }) +
+      '</div>' +
+      '</div>'
+    );
+  }
+
   function renderPlotsStage(solverResult) {
-    var subtitleEl = document.getElementById('plots-section-subtitle');
-    var seasonObj = DSTFarm.SEASONS[state.season];
-    var focusCrop = DSTFarm.CROPS[state.focusCropId];
-    var rankLabels = {
-      focus_giants: 'most focus crop giants',
-      minimum: 'minimum needed for ' + (state.seedCount || 1) + ' focus giant' + ((state.seedCount || 1) === 1 ? '' : 's'),
-      total_giants: 'most total giants',
-      per_tile: 'highest yield per tile'
-    };
-
-    if (subtitleEl && seasonObj && focusCrop) {
-      subtitleEl.textContent =
-        (seasonObj.nameEn || seasonObj.namePt) + ' • ' + (focusCrop.nameEn || focusCrop.namePt) + ' — ' +
-        'ranked by ' + (rankLabels[state.rankBy] || 'best yield') +
-        '. The best design is highlighted in green; other compatible tiles are shown. Compares 1×1, 1×2 and 2×2 as suggestions.';
-    }
-
     var plotOrder = Array.isArray(DSTFarm.PLOT_ORDER) ? DSTFarm.PLOT_ORDER : ['1x1', '1x2', '2x2'];
+
+    if (!state.focusCropId || !state.season || !solverResult) {
+      for (var ei = 0; ei < plotOrder.length; ei++) {
+        var ePlotSize = plotOrder[ei];
+        var eCardEl = document.getElementById('plot-card-' + ePlotSize);
+        if (!eCardEl) {
+          continue;
+        }
+        eCardEl.className = 'plot-card is-empty';
+        eCardEl.dataset.status = 'empty';
+        eCardEl.innerHTML = renderEmptyPlotCardHtml(ePlotSize);
+      }
+      return;
+    }
 
     for (var i = 0; i < plotOrder.length; i++) {
       var plotSize = plotOrder[i];
@@ -1167,9 +1458,48 @@
    * Companion Possibilities Section
    * ========================================================================= */
 
+  function syncCompanionPlotFilterButtons() {
+    var filtersEl = document.getElementById('companions-filters');
+    if (!filtersEl) {
+      return false;
+    }
+    var buttons = filtersEl.querySelectorAll('.comp-filter-btn[data-comp-plot]');
+    if (!buttons || buttons.length === 0) {
+      return false;
+    }
+    for (var i = 0; i < buttons.length; i++) {
+      var btn = buttons[i];
+      var isAct = btn.getAttribute('data-comp-plot') === state.companionPlotFilter;
+      btn.classList.toggle('is-active', isAct);
+      btn.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+    }
+    return true;
+  }
+
+  function syncSelectedCompanionCard() {
+    var listEl = document.getElementById('companions-list');
+    if (!listEl) {
+      return false;
+    }
+    var cards = listEl.querySelectorAll('.companion-card[data-pairing-id]');
+    if (!cards || cards.length === 0) {
+      return false;
+    }
+    for (var i = 0; i < cards.length; i++) {
+      var card = cards[i];
+      var isSelected = card.getAttribute('data-pairing-id') === state.selectedPairingId;
+      card.classList.toggle('is-selected', isSelected);
+      card.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    }
+    return true;
+  }
+
   function renderCompanionsFilters() {
     var filtersEl = document.getElementById('companions-filters');
     if (!filtersEl) {
+      return;
+    }
+    if (companionFiltersBuilt && syncCompanionPlotFilterButtons()) {
       return;
     }
 
@@ -1198,6 +1528,7 @@
       '<span class="comp-filter-label">Tile:</span>' +
       plotBtnsHtml +
       '</div>';
+    companionFiltersBuilt = true;
   }
 
   function renderCompanionsSection(companionResult) {
@@ -1210,8 +1541,21 @@
       return;
     }
 
+    if (!state.focusCropId || !state.season || !companionResult) {
+      if (countEl) {
+        countEl.textContent = '0 combinations';
+      }
+      if (noticeEl) {
+        noticeEl.classList.add('is-hidden');
+        noticeEl.innerHTML = '';
+      }
+      listEl.innerHTML = '';
+      return;
+    }
+
     var rawVisible = companionResult && Array.isArray(companionResult.visible) ? companionResult.visible : [];
     var hiddenBy3x3 = (companionResult && Number(companionResult.hiddenBy3x3Count)) || 0;
+    var hiddenBySeeds = (companionResult && Number(companionResult.hiddenBySeedsCount)) || 0;
 
     // Idempotent client-side sub-filter guard (works seamlessly with engine-side filtering)
     var filtered = [];
@@ -1223,14 +1567,6 @@
           continue;
         }
       }
-      if (state.nutritionMode === 'minimal_fert') {
-        if (state.companionNutrFilter === 'auto' && !item.pairing.isAutoNutrient) {
-          continue;
-        }
-        if (state.companionNutrFilter === 'fert' && item.pairing.isAutoNutrient) {
-          continue;
-        }
-      }
       filtered.push(item);
     }
 
@@ -1239,21 +1575,46 @@
     }
 
     if (noticeEl) {
-      if (hiddenBy3x3 > 0) {
+      if (hiddenBy3x3 > 0 || hiddenBySeeds > 0) {
+        var noticeParts = [];
+        var noticeBtns = [];
+        if (hiddenBy3x3 > 0) {
+          noticeParts.push(
+            '<strong>' + hiddenBy3x3 + '</strong> ' +
+            (hiddenBy3x3 === 1
+              ? 'additional combination requires 10 mounds/tile (hidden in Classic 3×3).'
+              : 'additional combinations require 10 mounds/tile (hidden in Classic 3×3).')
+          );
+          noticeBtns.push(
+            '<button type="button" class="btn-unlock btn-unlock-inline" data-action="unlock" data-unlock="enable_10mound">' +
+            '<i data-lucide="sparkles" aria-hidden="true"></i>' +
+            '<span>Unlock 10 mounds/tile</span>' +
+            '</button>'
+          );
+        }
+        if (hiddenBySeeds > 0) {
+          var seedReason = state.rankBy === 'minimum' ? 'seed target' : 'seed limit';
+          noticeParts.push(
+            '<strong>' + hiddenBySeeds + '</strong> ' +
+            (hiddenBySeeds === 1
+              ? 'combination hidden by the ' + seedReason + '.'
+              : 'combinations hidden by the ' + seedReason + '.')
+          );
+          noticeBtns.push(
+            '<button type="button" class="btn-unlock btn-unlock-inline" data-action="clear-seed-count">' +
+            '<i data-lucide="rotate-ccw" aria-hidden="true"></i>' +
+            '<span>Clear seed limit</span>' +
+            '</button>'
+          );
+        }
+
         noticeEl.classList.remove('is-hidden');
         noticeEl.innerHTML =
           '<div class="hidden-notice-text">' +
           '<i data-lucide="info" aria-hidden="true"></i>' +
-          '<span><strong>' + hiddenBy3x3 + '</strong> ' +
-          (hiddenBy3x3 === 1
-            ? 'additional combination requires 10 mounds/tile (hidden in Classic 3×3).'
-            : 'additional combinations require 10 mounds/tile (hidden in Classic 3×3).') +
-          '</span>' +
+          '<span>' + noticeParts.join(' ') + '</span>' +
           '</div>' +
-          '<button type="button" class="btn-unlock btn-unlock-inline" data-action="unlock" data-unlock="enable_10mound">' +
-          '<i data-lucide="sparkles" aria-hidden="true"></i>' +
-          '<span>Unlock 10 mounds/tile</span>' +
-          '</button>';
+          noticeBtns.join('');
       } else {
         noticeEl.classList.add('is-hidden');
         noticeEl.innerHTML = '';
@@ -1262,12 +1623,22 @@
 
     if (filtered.length === 0) {
       var hasSubFilters = state.companionPlotFilter !== 'all';
+      var emptyMsg = 'No zero-fertilizer combinations found for the current filters.';
       var emptyActionHtml = '';
       if (hasSubFilters) {
         emptyActionHtml =
           '<button type="button" class="btn-unlock" data-action="reset-comp-filters">' +
           '<i data-lucide="rotate-ccw" aria-hidden="true"></i>' +
           '<span>Clear tile filter</span>' +
+          '</button>';
+      } else if (hiddenBySeeds > 0) {
+        emptyMsg =
+          hiddenBySeeds + ' ' + (hiddenBySeeds === 1 ? 'combination was' : 'combinations were') +
+          ' hidden by the ' + (state.rankBy === 'minimum' ? 'seed target' : 'seed limit') + '.';
+        emptyActionHtml =
+          '<button type="button" class="btn-unlock" data-action="clear-seed-count">' +
+          '<i data-lucide="rotate-ccw" aria-hidden="true"></i>' +
+          '<span>Clear seed limit</span>' +
           '</button>';
       } else if (hiddenBy3x3 > 0) {
         emptyActionHtml =
@@ -1279,7 +1650,7 @@
 
       listEl.innerHTML =
         '<div class="companions-empty">' +
-        '<p>No zero-fertilizer combinations found for the current filters.</p>' +
+        '<p>' + esc(emptyMsg) + '</p>' +
         emptyActionHtml +
         '</div>';
       return;
@@ -1297,8 +1668,6 @@
       var roles = Array.isArray(entry.roleAssignments) ? entry.roleAssignments : [];
       var compat = entry.compatiblePlots || {};
       var isSelected = Boolean(entry.isSelected || pairing.id === state.selectedPairingId);
-
-      var nutrBadgeHtml = '';
 
       // Compatible plot tags
       var compatTagsHtml = '';
@@ -1324,12 +1693,12 @@
           ? GR.renderDualCropBarHtml(ra.options, {
               className: 'companion-dual-bar',
               iconStyle: ra.isGiant !== false ? 'giant' : 'normal',
-              sizePx: 16
+              sizePx: 20
             })
           : GR.renderCropImgHtml(ra.cropId, {
               iconStyle: ra.isGiant !== false ? 'giant' : 'normal',
               className: 'companion-crop-img',
-              sizePx: 22,
+              sizePx: 30,
               eager: false,
               decorative: true
             });
@@ -1357,7 +1726,6 @@
         '<div class="companion-top">' +
         '<div class="companion-badges">' +
         '<span class="ratio-badge num-tabular">' + esc(pairing.ratio) + '</span>' +
-        nutrBadgeHtml +
         '</div>' +
         '<div class="companion-plots" aria-label="Compatible tiles">' + compatTagsHtml + '</div>' +
         '</div>' +
@@ -1378,7 +1746,11 @@
 
   function announceSummary(solverResult) {
     var announcer = document.getElementById('sr-announcer');
-    if (!announcer || !solverResult) {
+    if (!announcer) {
+      return;
+    }
+    if (!state.focusCropId || !state.season || !solverResult) {
+      announcer.textContent = 'Select a focus crop to calculate giant crop designs.';
       return;
     }
     var seasonObj = DSTFarm.SEASONS[state.season];
@@ -1388,9 +1760,11 @@
 
     var msg = (seasonObj ? seasonObj.nameEn : state.season) + ', ' + (focusCrop ? focusCrop.nameEn : state.focusCropId) + ': ';
     if (winnerEval && winnerEval.available) {
-      var specLabel = DSTFarm.PLOT_SPECS && DSTFarm.PLOT_SPECS[winnerSize] ? DSTFarm.PLOT_SPECS[winnerSize].label : winnerSize;
+      var spec = DSTFarm.PLOT_SPECS && DSTFarm.PLOT_SPECS[winnerSize] ? DSTFarm.PLOT_SPECS[winnerSize] : null;
+      var tileCount = spec ? spec.tileCount : 1;
+      var specLabel = spec ? spec.label : winnerSize;
       msg +=
-        'best design on Tile ' + specLabel + ' with ' +
+        'best design on ' + tileCount + ' ' + (tileCount === 1 ? 'Tile' : 'Tiles') + ' (' + specLabel + ') with ' +
         winnerEval.focusGiants + ' giant ' + (focusCrop ? focusCrop.nameEn : '') +
         ' and ' + winnerEval.totalGiants + ' total giants.';
     } else {
@@ -1464,11 +1838,6 @@
       return { selector: '[data-comp-plot="' + escapeCssAttrVal(compPlot) + '"]' };
     }
 
-    var compNutr = active.getAttribute('data-comp-nutr');
-    if (compNutr) {
-      return { selector: '[data-comp-nutr="' + escapeCssAttrVal(compNutr) + '"]' };
-    }
-
     return null;
   }
 
@@ -1507,49 +1876,139 @@
       return;
     }
 
-    var focusDesc = captureFocusDescriptor();
+    var prev = lastRenderedState;
+    var isInitial = !prev || !cropsGridBuilt;
+    var cropChanged = isInitial || prev.focusCropId !== state.focusCropId;
+    var seasonChanged = isInitial || prev.season !== state.season;
+    var rankChanged = isInitial || prev.rankBy !== state.rankBy;
+    var densityChanged = isInitial || prev.densityMode !== state.densityMode;
+    var seedChanged = isInitial || prev.seedCount !== state.seedCount;
+    var compModeChanged = isInitial || prev.companionMode !== state.companionMode;
+    var pairingChanged = isInitial || prev.selectedPairingId !== state.selectedPairingId;
+    var equivChanged = isInitial || !shallowMapsEqual(prev.equivalentOverrides, state.equivalentOverrides);
+    var variantChanged = isInitial || !shallowMapsEqual(prev.layoutVariantOverrides, state.layoutVariantOverrides);
+    var compFilterChanged = isInitial || prev.companionPlotFilter !== state.companionPlotFilter;
 
-    // Destroy old Tippy instances BEFORE replacing innerHTML so no orphan popups remain
-    destroyTippiesIn(document);
+    var needToolbar = isInitial || cropChanged || rankChanged || densityChanged || seedChanged || compModeChanged;
+    var needPlots = isInitial || cropChanged || seasonChanged || rankChanged || densityChanged || seedChanged || compModeChanged || pairingChanged || equivChanged || variantChanged;
+    var needCompanionsFull = isInitial || cropChanged || seasonChanged || rankChanged || densityChanged || seedChanged || compModeChanged || equivChanged || compFilterChanged;
+    var needCompanionsSelectionOnly = !needCompanionsFull && pairingChanged;
 
-    renderSelectionPanel();
-    renderToolbar();
+    var focusDesc = (needPlots || needCompanionsFull) ? captureFocusDescriptor() : null;
+    var changedRoots = [];
 
-    var solverResult = DSTFarm.Calculator.solvePlotsForFocus({
-      season: state.season,
-      focusCropId: state.focusCropId,
-      rankBy: state.rankBy,
-      densityMode: state.densityMode,
-      nutritionMode: state.nutritionMode,
-      selectedPairingId: state.selectedPairingId,
-      equivalentOverrides: state.equivalentOverrides,
-      layoutVariantOverrides: state.layoutVariantOverrides,
-      seedCount: solverOptions().seedCount,
-      companionMode: solverOptions().companionMode
-    });
+    if (!staticChromeHydrated) {
+      hydrateIcons(document);
+      initDelegatedTippy();
+      staticChromeHydrated = true;
+    } else if (needPlots || cropChanged || seasonChanged) {
+      hideActiveTippies();
+    }
 
-    renderPreviewBanner(solverResult);
-    renderPlotsStage(solverResult);
+    renderSelectionPanel(changedRoots);
+    if (needToolbar) {
+      renderToolbar();
+    }
 
-    var companionResult = DSTFarm.Calculator.getCompanionPossibilities({
-      season: state.season,
-      focusCropId: state.focusCropId,
-      rankBy: state.rankBy,
-      densityMode: state.densityMode,
-      nutritionMode: state.nutritionMode,
-      selectedPairingId: state.selectedPairingId,
-      equivalentOverrides: state.equivalentOverrides,
-      companionPlotFilter: state.companionPlotFilter,
-      companionNutrFilter: state.companionNutrFilter,
-      seedCount: solverOptions().seedCount,
-      companionMode: solverOptions().companionMode
-    });
+    if (!state.focusCropId || !state.season) {
+      var plotsGridEmpty = document.getElementById('plots-grid');
+      var compSectionEmpty = document.getElementById('companions-section');
+      if (isInitial || lastPlotsEmpty !== true) {
+        if (!delegatedTippyActive && plotsGridEmpty) destroyTippiesIn(plotsGridEmpty);
+        renderPreviewBanner(null);
+        renderPlotsStage(null);
+        if (plotsGridEmpty) changedRoots.push(plotsGridEmpty);
+        lastPlotsEmpty = true;
+      }
+      if (isInitial || lastCompanionsEmpty !== true || compFilterChanged) {
+        renderCompanionsSection(null);
+        if (compSectionEmpty) changedRoots.push(compSectionEmpty);
+        companionCardsBuilt = false;
+        lastCompanionsEmpty = true;
+      }
 
-    renderCompanionsSection(companionResult);
-    hydrateChrome(document);
+      for (var ei = 0; ei < changedRoots.length; ei++) {
+        hydrateChrome(changedRoots[ei]);
+      }
+      restoreFocusDescriptor(focusDesc);
+      lastRenderedState = cloneState(state);
+
+      if (!skipAnnounce) {
+        announceSummary(null);
+      }
+      return;
+    }
+
+    var opts = solverOptions();
+    var solverResult = null;
+    var plotsGrid = document.getElementById('plots-grid');
+    if (needPlots || lastPlotsEmpty !== false) {
+      solverResult = DSTFarm.Calculator.solvePlotsForFocus({
+        season: state.season,
+        focusCropId: state.focusCropId,
+        rankBy: state.rankBy,
+        densityMode: state.densityMode,
+        selectedPairingId: state.selectedPairingId,
+        equivalentOverrides: state.equivalentOverrides,
+        layoutVariantOverrides: state.layoutVariantOverrides,
+        seedCount: opts.seedCount,
+        companionMode: opts.companionMode
+      });
+
+      if (!delegatedTippyActive && plotsGrid) destroyTippiesIn(plotsGrid);
+      renderPreviewBanner(solverResult);
+      renderPlotsStage(solverResult);
+      if (plotsGrid) changedRoots.push(plotsGrid);
+      lastPlotsEmpty = false;
+    }
+
+    if (needCompanionsFull || lastCompanionsEmpty !== false) {
+      var companionResult = DSTFarm.Calculator.getCompanionPossibilities({
+        season: state.season,
+        focusCropId: state.focusCropId,
+        rankBy: state.rankBy,
+        densityMode: state.densityMode,
+        selectedPairingId: state.selectedPairingId,
+        equivalentOverrides: state.equivalentOverrides,
+        companionPlotFilter: state.companionPlotFilter,
+        seedCount: opts.seedCount,
+        companionMode: opts.companionMode
+      });
+
+      var compNotice = document.getElementById('companions-hidden-notice');
+      var compList = document.getElementById('companions-list');
+      renderCompanionsSection(companionResult);
+      if (compNotice) changedRoots.push(compNotice);
+      if (compList) changedRoots.push(compList);
+      companionCardsBuilt = true;
+      lastCompanionsEmpty = false;
+    } else if (needCompanionsSelectionOnly) {
+      if (!companionCardsBuilt || !syncSelectedCompanionCard()) {
+        var selCompResult = DSTFarm.Calculator.getCompanionPossibilities({
+          season: state.season,
+          focusCropId: state.focusCropId,
+          rankBy: state.rankBy,
+          densityMode: state.densityMode,
+          selectedPairingId: state.selectedPairingId,
+          equivalentOverrides: state.equivalentOverrides,
+          companionPlotFilter: state.companionPlotFilter,
+          seedCount: opts.seedCount,
+          companionMode: opts.companionMode
+        });
+        renderCompanionsSection(selCompResult);
+        var selCompList = document.getElementById('companions-list');
+        if (selCompList) changedRoots.push(selCompList);
+        companionCardsBuilt = true;
+      }
+    }
+
+    for (var ri = 0; ri < changedRoots.length; ri++) {
+      hydrateChrome(changedRoots[ri]);
+    }
     restoreFocusDescriptor(focusDesc);
+    lastRenderedState = cloneState(state);
 
-    if (!skipAnnounce) {
+    if (!skipAnnounce && solverResult) {
       announceSummary(solverResult);
     }
   }
@@ -1764,21 +2223,25 @@
       return;
     }
 
+    // 5b. Clear seed limit / target button
+    var clearSeedsBtn = target.closest('[data-action="clear-seed-count"]');
+    if (clearSeedsBtn) {
+      if (seedInputTimer) {
+        clearTimeout(seedInputTimer);
+        seedInputTimer = null;
+      }
+      setState({ seedCount: null });
+      return;
+    }
+
     // 6. Reset companion sub-filters button
     var resetCompBtn = target.closest('[data-action="reset-comp-filters"]');
     if (resetCompBtn) {
-      setState({ companionPlotFilter: 'all', companionNutrFilter: 'all' });
+      setState({ companionPlotFilter: 'all' });
       return;
     }
 
-    // 7. Mode tabs
-    var modeTab = target.closest('.mode-tab[data-mode]');
-    if (modeTab) {
-      setState({ mode: modeTab.dataset.mode });
-      return;
-    }
-
-    // 8. Season buttons
+    // 7. Season buttons
     var seasonBtn = target.closest('.season-btn[data-season]');
     if (seasonBtn) {
       if (
@@ -1822,12 +2285,6 @@
     var compPlotBtn = target.closest('.comp-filter-btn[data-comp-plot]');
     if (compPlotBtn) {
       setState({ companionPlotFilter: compPlotBtn.dataset.compPlot });
-      return;
-    }
-
-    var compNutrBtn = target.closest('.comp-filter-btn[data-comp-nutr]');
-    if (compNutrBtn) {
-      setState({ companionNutrFilter: compNutrBtn.dataset.compNutr });
       return;
     }
 
@@ -1896,7 +2353,36 @@
     document.addEventListener('keydown', handleDocumentKeydown);
     document.addEventListener('input', function (e) {
       if (e.target && e.target.id === 'seed-count') {
-        setState({ seedCount: e.target.value });
+        var inputEl = e.target;
+        var raw = inputEl.value;
+        var parsed = parseInt(raw, 10);
+        if (isFinite(parsed) && parsed > 999) {
+          inputEl.value = '999';
+          raw = '999';
+        }
+        if (seedInputTimer) {
+          clearTimeout(seedInputTimer);
+        }
+        seedInputTimer = setTimeout(function () {
+          seedInputTimer = null;
+          setState({ seedCount: raw });
+        }, 120);
+      }
+    });
+    document.addEventListener('change', function (e) {
+      if (e.target && e.target.id === 'seed-count') {
+        var inputEl = e.target;
+        var raw = inputEl.value;
+        var parsed = parseInt(raw, 10);
+        if (isFinite(parsed) && parsed > 999) {
+          inputEl.value = '999';
+          raw = '999';
+        }
+        if (seedInputTimer) {
+          clearTimeout(seedInputTimer);
+          seedInputTimer = null;
+        }
+        setState({ seedCount: raw });
       }
     });
     bindPlotHighlightEvents();

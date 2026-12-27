@@ -86,6 +86,7 @@
   "asparagus": {
     "id": "asparagus",
     "namePt": "Asparagus",
+    "foodType": "vegetable",
     "shortPt": "Asparagus",
     "nameEn": "Asparagus",
     "aliases": [
@@ -97,6 +98,12 @@
       "winter",
       "spring"
     ],
+    "seedChanceBySeason": {
+      "autumn": 2.7,
+      "winter": 6.6,
+      "spring": 5,
+      "summer": 3.2
+    },
     "nutrientsPerStage": {
       "G": 2,
       "C": -4,
@@ -124,6 +131,7 @@
   "carrot": {
     "id": "carrot",
     "namePt": "Carrot",
+    "foodType": "vegetable",
     "shortPt": "Carrot",
     "nameEn": "Carrot",
     "aliases": [
@@ -136,6 +144,12 @@
       "winter",
       "spring"
     ],
+    "seedChanceBySeason": {
+      "autumn": 13.2,
+      "winter": 16.4,
+      "spring": 12.4,
+      "summer": 7.9
+    },
     "nutrientsPerStage": {
       "G": -4,
       "C": 2,
@@ -163,6 +177,7 @@
   "corn": {
     "id": "corn",
     "namePt": "Corn",
+    "foodType": "vegetable",
     "shortPt": "Corn",
     "nameEn": "Corn",
     "aliases": [
@@ -175,6 +190,12 @@
       "spring",
       "summer"
     ],
+    "seedChanceBySeason": {
+      "autumn": 13.2,
+      "winter": 8.2,
+      "spring": 12.4,
+      "summer": 15.7
+    },
     "nutrientsPerStage": {
       "G": 2,
       "C": -4,
@@ -202,6 +223,7 @@
   "dragon_fruit": {
     "id": "dragon_fruit",
     "namePt": "Dragon Fruit",
+    "foodType": "fruit",
     "shortPt": "Dragon Fruit",
     "nameEn": "Dragon Fruit",
     "aliases": [
@@ -215,6 +237,12 @@
       "spring",
       "summer"
     ],
+    "seedChanceBySeason": {
+      "autumn": 1.4,
+      "winter": 1.7,
+      "spring": 2.5,
+      "summer": 3.2
+    },
     "nutrientsPerStage": {
       "G": 4,
       "C": 4,
@@ -242,6 +270,7 @@
   "durian": {
     "id": "durian",
     "namePt": "Durian",
+    "foodType": "fruit",
     "shortPt": "Durian",
     "nameEn": "Durian",
     "aliases": [
@@ -253,6 +282,12 @@
     "preferredSeasons": [
       "spring"
     ],
+    "seedChanceBySeason": {
+      "autumn": 1.4,
+      "winter": 1.7,
+      "spring": 2.5,
+      "summer": 1.6
+    },
     "nutrientsPerStage": {
       "G": 4,
       "C": -8,
@@ -280,6 +315,7 @@
   "eggplant": {
     "id": "eggplant",
     "namePt": "Eggplant",
+    "foodType": "vegetable",
     "shortPt": "Eggplant",
     "nameEn": "Eggplant",
     "aliases": [
@@ -291,6 +327,12 @@
       "autumn",
       "spring"
     ],
+    "seedChanceBySeason": {
+      "autumn": 5.3,
+      "winter": 3.3,
+      "spring": 5,
+      "summer": 3.2
+    },
     "nutrientsPerStage": {
       "G": 2,
       "C": 2,
@@ -318,6 +360,7 @@
   "garlic": {
     "id": "garlic",
     "namePt": "Garlic",
+    "foodType": "vegetable",
     "shortPt": "Garlic",
     "nameEn": "Garlic",
     "aliases": [
@@ -331,6 +374,12 @@
       "spring",
       "summer"
     ],
+    "seedChanceBySeason": {
+      "autumn": 2.7,
+      "winter": 3.3,
+      "spring": 2.5,
+      "summer": 3.2
+    },
     "nutrientsPerStage": {
       "G": 4,
       "C": -8,
@@ -358,6 +407,7 @@
   "onion": {
     "id": "onion",
     "namePt": "Onion",
+    "foodType": "vegetable",
     "shortPt": "Onion",
     "nameEn": "Onion",
     "aliases": [
@@ -370,6 +420,12 @@
       "spring",
       "summer"
     ],
+    "seedChanceBySeason": {
+      "autumn": 2.7,
+      "winter": 1.7,
+      "spring": 2.5,
+      "summer": 3.2
+    },
     "nutrientsPerStage": {
       "G": -8,
       "C": 4,
@@ -397,6 +453,7 @@
   "pepper": {
     "id": "pepper",
     "namePt": "Pepper",
+    "foodType": "vegetable",
     "shortPt": "Pepper",
     "nameEn": "Pepper",
     "aliases": [
@@ -408,6 +465,12 @@
       "autumn",
       "summer"
     ],
+    "seedChanceBySeason": {
+      "autumn": 2.7,
+      "winter": 1.7,
+      "spring": 1.3,
+      "summer": 3.2
+    },
     "nutrientsPerStage": {
       "G": 4,
       "C": 4,
@@ -435,6 +498,7 @@
   "pomegranate": {
     "id": "pomegranate",
     "namePt": "Pomegranate",
+    "foodType": "fruit",
     "shortPt": "Pomegranate",
     "nameEn": "Pomegranate",
     "aliases": [
@@ -447,6 +511,12 @@
       "spring",
       "summer"
     ],
+    "seedChanceBySeason": {
+      "autumn": 1.4,
+      "winter": 1.7,
+      "spring": 2.5,
+      "summer": 3.2
+    },
     "nutrientsPerStage": {
       "G": -8,
       "C": 4,
@@ -474,6 +544,7 @@
   "potato": {
     "id": "potato",
     "namePt": "Potato",
+    "foodType": "vegetable",
     "shortPt": "Potato",
     "nameEn": "Potato",
     "aliases": [
@@ -486,6 +557,12 @@
       "winter",
       "spring"
     ],
+    "seedChanceBySeason": {
+      "autumn": 13.2,
+      "winter": 16.4,
+      "spring": 12.4,
+      "summer": 7.9
+    },
     "nutrientsPerStage": {
       "G": 2,
       "C": 2,
@@ -513,6 +590,7 @@
   "pumpkin": {
     "id": "pumpkin",
     "namePt": "Pumpkin",
+    "foodType": "vegetable",
     "shortPt": "Pumpkin",
     "nameEn": "Pumpkin",
     "aliases": [
@@ -525,6 +603,12 @@
       "autumn",
       "winter"
     ],
+    "seedChanceBySeason": {
+      "autumn": 5.3,
+      "winter": 6.6,
+      "spring": 2.5,
+      "summer": 3.2
+    },
     "nutrientsPerStage": {
       "G": -4,
       "C": 2,
@@ -552,6 +636,7 @@
   "toma_root": {
     "id": "toma_root",
     "namePt": "Toma Root",
+    "foodType": "vegetable",
     "shortPt": "Toma Root",
     "nameEn": "Toma Root",
     "aliases": [
@@ -566,6 +651,12 @@
       "spring",
       "summer"
     ],
+    "seedChanceBySeason": {
+      "autumn": 13.2,
+      "winter": 8.2,
+      "spring": 12.4,
+      "summer": 15.7
+    },
     "nutrientsPerStage": {
       "G": -2,
       "C": -2,
@@ -593,6 +684,7 @@
   "watermelon": {
     "id": "watermelon",
     "namePt": "Watermelon",
+    "foodType": "fruit",
     "shortPt": "Watermelon",
     "nameEn": "Watermelon",
     "aliases": [
@@ -604,6 +696,12 @@
       "spring",
       "summer"
     ],
+    "seedChanceBySeason": {
+      "autumn": 2.7,
+      "winter": 3.3,
+      "spring": 5,
+      "summer": 6.3
+    },
     "nutrientsPerStage": {
       "G": 4,
       "C": -2,
